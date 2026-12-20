@@ -13,6 +13,7 @@
 <button id="library">Animations</button>
 <select id="current" aria-label="Current animation"></select>
 <button id="add">＋ Add clips</button>
+<button id="tryGame">▶ Playground</button>
 <button id="saveProject">Save project</button>
 </nav>
 <main>
@@ -92,6 +93,24 @@
 <button id="atlasSave" class="red">Export atlas .capclip ↓</button>
 <button id="sheetSave">Download PNG only ↓</button>
 <p>The .capclip includes the texture, frame rectangles, markers and events.</p>
+</div></div></dialog>
+<dialog id="practice" aria-labelledby="practiceTitle">
+<div class="pgHead"><h2 id="practiceTitle">Playground</h2><span id="pgName"></span><button id="pgReset">Reset</button><button id="pgClose">Back to editor ×</button></div>
+<div class="pgBody"><div class="pgMain">
+<canvas id="arena" width="960" height="540" tabindex="0" aria-label="Practice clearing. Move with WASD. Aim with the pointer. Press Space to attack. Drag the target to reposition it."></canvas>
+<div class="pgRow"><button id="pgAttack" class="red">Attack</button><button id="pgPause">Pause</button><button id="pgStep" title="Advance one animation frame">Step ›</button><button id="pgEdit">Edit frame ↗</button></div>
+<div id="pgFrame"></div><div id="pgEvent" role="status"></div>
+</div>
+<div class="pgPanel">
+<h3>Attack preview</h3>
+<label>Animation &amp; ability<select id="pgClip"></select></label>
+<label>Effect<select id="pgEffect"><option value="shot">Projectile</option><option value="swing">Melee</option></select></label>
+<label>Trigger event<input id="pgTrigger" value="fire" maxlength="64"></label>
+<label><input type="checkbox" checked id="pgBoxes"> Collision boxes</label>
+<label><input type="checkbox" checked id="pgMarks"> Markers</label>
+<label><input type="checkbox" id="pgReturn"> Target fires back</label>
+<hr><h3>Controls</h3><div id="pgHelp">WASD / arrows · Move<br>Shift · Run<br>Mouse · Aim<br>Click / Space · Attack<br>Drag target · Move target</div>
+<small id="pgPad">Gamepad · Sticks to move and aim, RT to attack, LB to run.</small>
 </div></div></dialog>
 <script src="studio.js"></script>
 </html>
