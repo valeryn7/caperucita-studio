@@ -1,32 +1,73 @@
 'use strict';
 const $ = id => document.getElementById(id);
+// Preserve the direction values used by existing .capclip files.
+const directions={right:'right',left:'left',up:'back',down:'front',upLeft:'back_left',
+ upRight:'back_right',downLeft:'front_left',downRight:'front_right'};
+const actions=['Idle','Walk','Run','Shoot','Attack','Cast','Charge','Dash','Dodge','Jump','Hit','Stun','Capture','Death','Spawn'];
+const aliases={quieto:'Idle',reposo:'Idle',caminar:'Walk',correr:'Run',disparo:'Shoot',
+ disparar:'Shoot',ataque:'Attack',atacar:'Attack',cargar:'Charge',esquivar:'Dodge',
+ saltar:'Jump',golpe:'Hit',captura:'Capture',muerte:'Death',ensayo_de_burbuja:'Shoot'};
+const slug=s=>s.trim().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+for(const name of actions.concat('Custom'))$('action').add(new Option(name,name));
+function inferName(data){
+ const key=slug(data.name).replace(/_?\d+$/,'');
+ for(const [id,dir] of Object.entries(directions).sort((a,b)=>b[1].length-a[1].length)){
+  if(key.startsWith(dir+'_')||key.endsWith('_'+dir)){
+   if(data.fromImages)data.direction=id;
+   const rest=key.startsWith(dir+'_')?key.slice(dir.length+1):key.slice(0,-dir.length-1);
+   return actions.find(a=>a.toLowerCase()===rest)||aliases[rest]||data.name;
+  }
+ }
+ return actions.find(a=>a.toLowerCase()===key)||aliases[key]||data.name;
+}
+function setupAction(data){
+ data.name=inferName(data);
+ delete data.fromImages;
+ const custom=!actions.includes(data.name);
+ $('action').value=custom?'Custom':data.name;
+ $('custom').hidden=!custom;
+ $('name').value=custom?data.name:'';
+}
+function unityName(data){
+ return directions[data.direction]+'_'+(slug(data.name)||'animation');
+}
+function updateName(){
+ $('unityName').textContent=unityName(clip);
+}
+$('action').onchange=()=>{
+ const custom=$('action').value==='Custom';
+ $('custom').hidden=!custom;
+ clip.name=custom?($('name').value.trim()||'Animation'):$('action').value;
+ if(custom)$('name').focus();
+ updateName();changed();
+};
 const canvas = $('canvas'), ctx = canvas.getContext('2d');
 const tools = [
- ['nozzle','Origen','#62e8f0'],['impact','Impacto','#ff7154'],
- ['hand','Agarre','#f5d249'],['feet','Base','#96d490'],
- ['backpack','Anclaje','#cc9bff'],['box','Colisión','#ff9ac0']
+ ['nozzle','Origin','#62e8f0'],['impact','Impact','#ff7154'],
+ ['hand','Grip','#f5d249'],['feet','Base','#96d490'],
+ ['backpack','Attachment','#cc9bff'],['box','Collision','#ff9ac0']
 ];
 // Keep existing .capclip identifiers stable across UI terminology changes.
 const tips = {
- nozzle:'Marcá de dónde sale la habilidad, por ejemplo la boca de un monstruo o la punta de un arma.',
- impact:'Marcá dónde se ve el efecto cuando el personaje recibe un golpe.',
- hand:'Marcá dónde el personaje sostiene un objeto, por ejemplo con una mano o una garra.',
- feet:'Marcá el punto de apoyo que mantiene alineados los cuadros. Unity lo usa como pivote.',
- backpack:'Marcá dónde se engancha un accesorio o efecto que acompaña al personaje.',
- box:'Arrastrá entre dos esquinas para dibujar el área de colisión.'
+ nozzle:'Mark where the ability starts, such as a monster’s mouth or the tip of a weapon.',
+ impact:'Mark where the hit effect appears when the character takes damage.',
+ hand:'Mark where a hand or claw holds an object.',
+ feet:'Mark the anchor that keeps frames aligned. Unity uses it as the pivot.',
+ backpack:'Mark where an accessory or effect attaches to the character.',
+ box:'Drag between opposite corners to draw the collision box.'
 };
 $('tip').textContent=tips.nozzle;
 let clip, images, index=0, tool='nozzle', scale=1, dirty=false, playing=false;
 let anchor, bounds, timer, busy=false, bank=[], active=0;
 const frame = () => clip.frames[index];
 const statusText = text => $('status').textContent=text;
-const changed = () => {dirty=true;statusText('Cambios locales · Exportá para conservarlos y reabrirlos después.')};
+const changed = () => {dirty=true;statusText('Unsaved changes · Save the source to continue editing later.')};
 window.onbeforeunload = e => { if(dirty){e.preventDefault();e.returnValue=''} };
-const confirmReplace = () => !dirty || confirm('¿Reemplazar la secuencia sin exportar los cambios?');
+const confirmReplace = () => !dirty || confirm('Replace this sequence and discard unsaved changes?');
 const decode = async src => {
- if(!/^data:image\/png;base64,iVBORw0KGgo/.test(src)) throw Error('Solo se admiten imágenes PNG.');
+ if(!/^data:image\/png;base64,iVBORw0KGgo/.test(src)) throw Error('Only PNG images are supported.');
  const img=new Image();img.src=src;await img.decode();
- if(img.width>8192||img.height>8192) throw Error('El máximo por lado es 8192 px.');
+ if(img.width>8192||img.height>8192) throw Error('Each side must be 8192 px or less.');
  return img;
 };
 const read = file => new Promise((resolve,reject)=>{
@@ -37,14 +78,14 @@ function validate(data){
  if(data.version!==1 || typeof data.name!=='string' || !data.name.trim() ||
  !Array.from($('dir').options).some(o=>o.value===data.direction) ||
  !Number.isInteger(data.fps)||data.fps<1||data.fps>60||typeof data.loop!=='boolean' ||
- !Array.isArray(data.frames)||!data.frames.length||data.frames.length>240) throw Error('Secuencia inválida. Usá un archivo de Studio con 1 a 240 cuadros.');
+ !Array.isArray(data.frames)||!data.frames.length||data.frames.length>240) throw Error('Invalid sequence. Open a Studio file with 1 to 240 frames.');
  for(const f of data.frames){
   if(typeof f.name!=='string'||typeof f.png!=='string'||!Array.isArray(f.events)||
     !f.events.every(v=>typeof v==='string'&&!v.includes(','))||!Array.isArray(f.points)||
-    new Set(f.points.map(p=>p.id)).size!==f.points.length) throw Error('Datos de cuadro inválidos.');
+    new Set(f.points.map(p=>p.id)).size!==f.points.length) throw Error('Invalid frame data.');
   for(const p of f.points){
    if(!tools.some(t=>t[0]===p.id)||![p.x,p.y,p.w,p.h].every(v=>Number.isFinite(v)&&v>=0&&v<=1)||
-    p.x+p.w>1.00001||p.y+p.h>1.00001||(p.id==='box'&&(!p.w||!p.h)))throw Error('Marca fuera de la imagen.');
+    p.x+p.w>1.00001||p.y+p.h>1.00001||(p.id==='box'&&(!p.w||!p.h)))throw Error('Marker outside the image.');
   }
  }
 }
@@ -53,9 +94,9 @@ async function load(data){
  const next=[];
  for(const f of data.frames) next.push(await decode(f.png));
  pause(); clip=data;images=next;scale=1;dirty=false;index=0;
- $('name').value=clip.name;$('dir').value=clip.direction;$('fps').value=clip.fps;$('loop').checked=clip.loop;
+ setupAction(clip);updateName();$('dir').value=clip.direction;$('fps').value=clip.fps;$('loop').checked=clip.loop;
  $('mirror').checked=false; $('append').checked=false;
- rebuild();statusText('Secuencia lista · Las imágenes quedan en tu navegador.');
+ rebuild();statusText('Sequence ready · Images stay in your browser.');
 }
 function setBank(items){
  bank=items;active=0;
@@ -77,9 +118,9 @@ async function importFiles(list){
  if(busy||!list.length)return;
  busy=true;pause();
  try{
-  const files=Array.from(list).sort((a,b)=>a.name.localeCompare(b.name,'es',{numeric:true}));
+  const files=Array.from(list).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
   await ready;
-  if(files.reduce((sum,f)=>sum+f.size,0)>100*1024*1024) throw Error('Usá menos de 100 MB por importación.');
+  if(files.reduce((sum,f)=>sum+f.size,0)>100*1024*1024) throw Error('Import up to 100 MB at a time.');
   if(files.every(f=>/\.(capclip|json)$/i.test(f.name))){
    if(!confirmReplace())return;
    const clips=await Promise.all(files.map(async file=>unpack(JSON.parse(await file.text()))));
@@ -91,23 +132,23 @@ async function importFiles(list){
   }else{
    const append=$('append').checked;
    if(!append&&!confirmReplace())return;
-   const data=append?{...clip,frames:[...clip.frames]}:{version:1,name:files[0].name.replace(/\.png$/i,''),fps:10,direction:$('dir').value,loop:true,frames:[]};
+   const data=append?{...clip,frames:[...clip.frames]}:{version:1,fromImages:true,name:files[0].name.replace(/\.png$/i,''),fps:10,direction:$('dir').value,loop:true,frames:[]};
    for(const file of files)data.frames.push(emptyFrame(file.name,await read(file)));
    delete data.sheetW;delete data.sheetH;
    await load(data);setBank([]);changed();
   }
- }catch(err){statusText('No se pudo abrir. '+err.message)}
+ }catch(err){statusText('Could not open file. '+err.message)}
  finally{busy=false}
 }
 function save(){
- pause();clip.name=$('name').value.trim()||'animacion';$('name').value=clip.name;
- const blob=new Blob([JSON.stringify(clip)],{type:'application/octet-stream'});
- if(blob.size>100*1024*1024){statusText('Supera 100 MB. Dividí la secuencia antes de exportar.');return}
+ pause();
+ const blob=new Blob([JSON.stringify({...clip,unityName:unityName(clip)})],{type:'application/octet-stream'});
+ if(blob.size>100*1024*1024){statusText('File exceeds 100 MB. Split the sequence before exporting.');return}
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
- a.download=clip.name.replace(/[^a-zA-Z0-9_-]/g,'_')+'_'+clip.direction+'.capclip';
+ a.download=unityName(clip)+'.capclip';
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
  if(bank.length)bank[active]=structuredClone(clip);
- dirty=false;statusText('Exportación preparada · Guardá el .capclip para continuar o importarlo en Unity.');
+ dirty=false;statusText('Source exported · Reopen the .capclip in Studio or import it into Unity.');
 }
 function rebuild(){
  $('strip').replaceChildren();
@@ -203,7 +244,7 @@ for(const [id,label,color] of tools){
  b.onclick=()=>{pause();tool=id;$('tip').textContent=tips[id];draw()};
  $('tools').append(b);
 }
-function pause(){playing=false;clearTimeout(timer);$('play').textContent='▶ Reproducir';draw()}
+function pause(){playing=false;clearTimeout(timer);$('play').textContent='▶ Play';draw()}
 function tick(){
  timer=setTimeout(()=>{
   if(!clip.loop&&index===images.length-1)return pause();
@@ -213,13 +254,13 @@ function tick(){
 $('play').onclick=()=>{
  if(playing)return pause();
  if(!clip.loop&&index===images.length-1)select(0);
- playing=true;$('play').textContent='Ⅱ Pausa';draw();tick();
+ playing=true;$('play').textContent='Ⅱ Pause';draw();tick();
 };
 $('prev').onclick=()=>{pause();select(index-1)};
 $('next').onclick=()=>{pause();select(index+1)};
 $('clear').onclick=()=>{pause();frame().points=frame().points.filter(p=>p.id!==tool);changed();draw()};
 $('copy').onclick=()=>{
- pause();if(index===0)return statusText('Este es el primer cuadro.');
+ pause();if(index===0)return statusText('This is the first frame.');
  frame().points=structuredClone(clip.frames[index-1].points);changed();draw();
 };
 $('events').onfocus=pause;
@@ -229,13 +270,13 @@ $('events').oninput=()=>{
 };
 $('fire').onclick=()=>{pause();if(!frame().events.includes('fire'))frame().events.push('fire');changed();select(index)};
 $('remove').onclick=()=>{
- pause();if(images.length<2||!confirm('¿Quitar este cuadro?'))return;
+ pause();if(images.length<2||!confirm('Remove this frame?'))return;
  images.splice(index,1);clip.frames.splice(index,1);index=Math.min(index,images.length-1);changed();rebuild();
 };
-$('dir').onchange=()=>{clip.direction=$('dir').value;changed()};
+$('dir').onchange=()=>{clip.direction=$('dir').value;updateName();changed()};
 $('loop').onchange=()=>{clip.loop=$('loop').checked;changed()};
 $('fps').onchange=()=>{clip.fps=Math.max(1,Math.min(60,Math.round(+$('fps').value)));$('fps').value=clip.fps;changed()};
-$('name').oninput=()=>{clip.name=$('name').value;changed()};
+$('name').oninput=()=>{clip.name=$('name').value.trim()||'Animation';updateName();changed()};
 $('zoom').onclick=()=>{scale=1;draw()};
 $('zoomIn').onclick=()=>{scale=Math.min(4,scale*1.25);draw()};
 $('zoomOut').onclick=()=>{scale=Math.max(.25,scale/1.25);draw()};
@@ -254,7 +295,7 @@ new ResizeObserver(draw).observe(canvas);
 
 // Small original test sequence. No production artwork ships with the site.
 function example(){
- const data={version:1,name:'Ensayo de burbuja',direction:'right',loop:true,fps:6,frames:[]};
+ const data={version:1,name:'Shoot',direction:'right',loop:true,fps:6,frames:[]};
  for(let i=0;i<8;i++){
   const c=document.createElement('canvas');c.width=420;c.height=370;
   const g=c.getContext('2d'),bob=[0,3,6,9,4,-2,-4,-2][i],kick=[0,2,4,6,25,14,6,2][i];
@@ -284,7 +325,7 @@ function example(){
    const x=338+kick+(i-4)*10,y=205-(i-4)*17,r=10+(i-4)*6;
    oval(x,y,r,r,'#8eeafa88');oval(x-r*.3,y-r*.4,r*.24,r*.16,'white',false);
   }
-  const f=emptyFrame('ensayo_0'+(i+1)+'.png',c.toDataURL());
+  const f=emptyFrame('right_shoot_0'+(i+1)+'.png',c.toDataURL());
   f.points=[['nozzle',318-kick,211+bob],['hand',201-kick,238+bob],['feet',190,328],['backpack',91,201+bob],['impact',180,166+bob]]
    .map(([id,x,y])=>({id,x:x/420,y:1-y/370,w:0,h:0}));
   f.points.push({id:'box',x:.26,y:.11,w:.32,h:.68});
@@ -303,30 +344,30 @@ function surface(w,h){
 async function openSheet(files){
  const png=files.find(f=>/\.png$/i.test(f.name));
  const meta=files.find(f=>f.name===png?.name+'.meta');
- if(!meta||files.length!==2)throw Error('Elegí juntos un PNG y su archivo .png.meta de Unity.');
+ if(!meta||files.length!==2)throw Error('Select a PNG and its matching Unity .png.meta file together.');
  const img=await decode(await read(png));
  const text=(await meta.text()).split('spriteSheet:')[1]||'';
  const re=/name: ([^\r\n]+)\s+rect:\s+(?:serializedVersion: \d+\s+)?x: (\d+)\s+y: (\d+)\s+width: (\d+)\s+height: (\d+)/g;
  const frames=[];
  for(const [,name,sx,sy,sw,sh] of text.matchAll(re)){
   const x=+sx,y=+sy,w=+sw,h=+sh;
-  if(!w||!h||x+w>img.width||y+h>img.height||frames.length>=240)throw Error('Revisá los rectángulos del .meta.');
+  if(!w||!h||x+w>img.width||y+h>img.height||frames.length>=240)throw Error('Check the sprite rectangles in the .meta file.');
   const c=surface(w,h);
   c.getContext('2d').drawImage(img,x,img.height-y-h,w,h,0,0,w,h);
   frames.push(emptyFrame(name+'.png',c.toDataURL()));
  }
- if(!frames.length)throw Error('El .meta debe tener recortes de sprites múltiples.');
- frames.sort((a,b)=>a.name.localeCompare(b.name,'es',{numeric:true}));
- await load({version:1,name:png.name.slice(0,-4),sheetW:img.width,sheetH:img.height,fps:10,direction:$('dir').value,loop:true,frames});
+ if(!frames.length)throw Error('The .meta file must contain multiple sprite rectangles.');
+ frames.sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+ await load({version:1,fromImages:true,name:png.name.slice(0,-4),sheetW:img.width,sheetH:img.height,fps:10,direction:$('dir').value,loop:true,frames});
 }
 async function unpack(data){
  if(data.version!==2)return data;
- if(!Array.isArray(data.frames)||data.frames.length>240)throw Error('Atlas inválido.');
+ if(!Array.isArray(data.frames)||data.frames.length>240)throw Error('Invalid atlas.');
  const img=await decode(data.atlas);
  const frames=data.frames.map(f=>{
   const {x,y,w,h,left,top,sourceW,sourceH}=f.rect;
   if(![x,y,w,h,left,top,sourceW,sourceH].every(v=>Number.isInteger(v)&&v>=0&&v<=8192)||
-     !w||!h||x+w>img.width||y+h>img.height||left+w>sourceW||top+h>sourceH)throw Error('Recorte inválido.');
+     !w||!h||x+w>img.width||y+h>img.height||left+w>sourceW||top+h>sourceH)throw Error('Invalid frame rectangle.');
   const c=surface(sourceW,sourceH);
   c.getContext('2d').drawImage(img,x,y,w,h,left,top,w,h);
   return {name:f.name,events:f.events,points:f.points,png:c.toDataURL()};
@@ -425,22 +466,22 @@ function renderAtlas(){
  try{
   const rects=images.map(crop);
   const layout=pack(rects,+$('pad').value,+$('limit').value);
-  if(!layout)throw Error('No entra en una hoja. Aumentá el lado máximo o dividí la secuencia. No se redujo la resolución.');
+  if(!layout)throw Error('The frames do not fit. Increase the maximum side or split the sequence. Resolution is unchanged.');
   const {w,h,result}=layout;
   sheet.width=w;sheet.height=h;
   const g=sheet.getContext('2d',{willReadFrequently:true});
   result.forEach((r,i)=>blit(g,images[i],r));
   const atlas=sheet.toDataURL();
-  if(atlas==='data:,')throw Error('El navegador no pudo generar la textura.');
+  if(atlas==='data:,')throw Error('The browser could not generate the texture.');
   const pixels=w*h,source=images.reduce((sum,img)=>sum+img.width*img.height,0);
   const prior=clip.sheetW*clip.sheetH;
   const delta=((pixels/(prior||source)-1)*100).toFixed(1);
   const format=$('format').value;
-  packed={...clip,version:2,name:clip.name.trim()||'animacion',format,atlas,
+  packed={...clip,version:2,unityName:unityName(clip),name:clip.name.trim()||'animation',format,atlas,
    frames:clip.frames.map(({name,events,points},i)=>({name,events,points,rect:result[i]}))};
-  $('stats').textContent=[w+' × '+h+' px · '+result.length+' cuadros',
-   (delta>0?'+':'')+delta+' % de área vs. '+(prior?'hoja original':'PNG separados'),
-   'PNG en disco · '+mb(atob(atlas.split(',')[1]).length),
+  $('stats').textContent=[w+' × '+h+' px · '+result.length+' frames',
+   (delta>0?'+':'')+delta+' % area vs. '+(prior?'original sheet':'separate PNGs'),
+   'PNG on disk · '+mb(atob(atlas.split(',')[1]).length),
    'GPU RGBA32 · '+mb(pixels*4),'GPU BC3 · '+mb(pixels)].join('\n');
   $('atlasSave').disabled=$('sheetSave').disabled=false;
  }catch(e){$('stats').textContent=e.message}
@@ -452,10 +493,10 @@ for(const id of ['trim','limit','pad','bleed','format'])$(id).onchange=renderAtl
 function downloadAtlas(png){
  if(!packed)return;
  const blob=png?null:new Blob([JSON.stringify(packed)],{type:'application/octet-stream'});
- if(blob&&blob.size>100*1024*1024){$('stats').textContent='El archivo supera 100 MB. Dividí la secuencia.';return}
+ if(blob&&blob.size>100*1024*1024){$('stats').textContent='File exceeds 100 MB. Split the sequence.';return}
  const a=document.createElement('a');
  a.href=png?packed.atlas:URL.createObjectURL(blob);
- a.download=packed.name.replace(/[^a-zA-Z0-9_-]/g,'_')+'_'+packed.direction+'_atlas.'+(png?'png':'capclip');
+ a.download=unityName(packed)+'_atlas.'+(png?'png':'capclip');
  a.click();if(blob)setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
 $('atlasSave').onclick=()=>downloadAtlas(false);
