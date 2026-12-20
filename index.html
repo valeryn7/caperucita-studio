@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Caperucita Studio · Animación</title>
+<link rel="stylesheet" href="studio.css">
+<header><div class="brand"><svg width="38" height="40" viewBox="0 0 38 40" aria-hidden="true"><path fill="#ba363a" d="M19 1Q7 7 5 21L0 36Q16 31 37 39L32 21Q31 8 19 1"/><path fill="#fff0ce" d="M20 10Q4 27 19 28Q34 28 20 10"/><path d="M15 19v4m8-4v4" stroke="#302321" stroke-width="2.5"/></svg>Caperucita <i>Studio</i></div>
+<span class="local">● &nbsp;Edición local</span><button id="open">Abrir archivo</button><button id="save" class="red">Exportar para Unity ↓</button></header>
+<input id="file" type="file" accept=".capclip,.json" multiple hidden><input id="png" type="file" accept="image/png" multiple hidden>
+<main>
+<aside>
+<h2>Secuencia</h2>
+<label id="bank" hidden>Comparar archivos<select id="clips"></select></label>
+<label>Animación<input id="name" maxlength="64"></label>
+<label>Dirección<select id="dir"><option value="right">Derecha</option><option value="left">Izquierda</option><option value="up">Arriba</option><option value="down">Abajo</option><option value="upRight">Arriba derecha</option><option value="upLeft">Arriba izquierda</option><option value="downRight">Abajo derecha</option><option value="downLeft">Abajo izquierda</option></select></label>
+<div class="pair"><label>FPS<input type="number" id="fps" min="1" max="60"></label><label><input type="checkbox" id="loop"> Bucle</label></div>
+<button class="drop" id="import">＋ Cargar PNG<br><small>o soltar imágenes aquí</small></button>
+<label><input type="checkbox" id="append"> Agregar al final</label>
+<hr><h2>Vista</h2>
+<label><input type="checkbox" id="onion"> Cuadro anterior</label>
+<label><input type="checkbox" id="mirror"> Reflejar vista</label>
+<label><input type="checkbox" id="visible" checked> Mostrar marcas</label>
+<button id="demo">Volver al ejemplo</button>
+</aside>
+<section>
+<div class="toolbar"><b id="title"></b><span id="dim"></span><button id="zoomOut">−</button><button id="zoom">100%</button><button id="zoomIn">+</button></div>
+<div id="stage"><canvas id="canvas" width="900" height="640" aria-label="Lienzo de edición"></canvas><div id="flash"></div></div>
+<div class="bar"><button id="prev" title="Anterior">‹</button><button id="play" class="red" title="Espacio">▶ Reproducir</button><button id="next" title="Siguiente">›</button><b id="counter"></b><button id="remove">Quitar cuadro</button></div>
+<div id="strip"></div>
+</section>
+<aside>
+<h2>Marcas del cuadro</h2>
+<p id="tip">Elegí un punto y hacé clic en el dibujo. Arrastrá para ajustar.</p>
+<div id="tools"></div>
+<div class="pair"><button id="copy">Copiar anterior</button><button id="clear">Borrar</button></div>
+<hr><h2>Eventos</h2>
+<label>Separados por coma<input id="events" placeholder="fire, sonido" maxlength="150"></label>
+<button id="fire">＋ Disparar desde boquilla</button>
+<p>Al reproducir, el evento <b>fire</b> muestra un destello en la boquilla.</p>
+</aside>
+</main>
+<footer><span id="status" role="status"></span><span>Espacio · reproducir &nbsp; ← → · cuadros</span></footer>
+<script src="studio.js"></script>
+</html>
