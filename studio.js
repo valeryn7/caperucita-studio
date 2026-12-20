@@ -2,10 +2,20 @@
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), ctx = canvas.getContext('2d');
 const tools = [
- ['nozzle','Boquilla','#62e8f0'],['impact','Impacto','#ff7154'],
- ['hand','Mano','#f5d249'],['feet','Pies','#96d490'],
- ['backpack','Mochila','#cc9bff'],['box','Colisión','#ff9ac0']
+ ['nozzle','Origen','#62e8f0'],['impact','Impacto','#ff7154'],
+ ['hand','Agarre','#f5d249'],['feet','Base','#96d490'],
+ ['backpack','Anclaje','#cc9bff'],['box','Colisión','#ff9ac0']
 ];
+// Keep existing .capclip identifiers stable across UI terminology changes.
+const tips = {
+ nozzle:'Marcá de dónde sale la habilidad, por ejemplo la boca de un monstruo o la punta de un arma.',
+ impact:'Marcá dónde se ve el efecto cuando el personaje recibe un golpe.',
+ hand:'Marcá dónde el personaje sostiene un objeto, por ejemplo con una mano o una garra.',
+ feet:'Marcá el punto de apoyo que mantiene alineados los cuadros. Unity lo usa como pivote.',
+ backpack:'Marcá dónde se engancha un accesorio o efecto que acompaña al personaje.',
+ box:'Arrastrá entre dos esquinas para dibujar el área de colisión.'
+};
+$('tip').textContent=tips.nozzle;
 let clip, images, index=0, tool='nozzle', scale=1, dirty=false, playing=false;
 let anchor, bounds, timer, busy=false, bank=[], active=0;
 const frame = () => clip.frames[index];
@@ -185,7 +195,8 @@ canvas.onlostpointercapture=()=>anchor=null;
 for(const [id,label,color] of tools){
  const b=document.createElement('button');b.dataset.tool=id;
  b.innerHTML='<i style="background:'+color+'"></i>'+label+'<small></small>';
- b.onclick=()=>{pause();tool=id;$('tip').textContent=id==='box'?'Arrastrá entre dos esquinas para dibujar el área de colisión.':'Hacé clic en el dibujo o arrastrá para ubicar el punto.';draw()};
+ b.title=tips[id];
+ b.onclick=()=>{pause();tool=id;$('tip').textContent=tips[id];draw()};
  $('tools').append(b);
 }
 function pause(){playing=false;clearTimeout(timer);$('play').textContent='▶ Reproducir';draw()}
