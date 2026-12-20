@@ -1,18 +1,31 @@
 'use strict';
 const $ = id => document.getElementById(id);
 // Preserve the direction values used by existing .capclip files.
-const directions={right:'right',left:'left',up:'back',down:'front',upLeft:'back_left',
+const directions={none:'',right:'right',left:'left',up:'back',down:'front',upLeft:'back_left',
  upRight:'back_right',downLeft:'front_left',downRight:'front_right'};
-const actions=['Idle','Walk','Run','Shoot','Attack','Cast','Charge','Dash','Dodge','Jump','Hit','Stun','Capture','Death','Spawn'];
+const groups={
+ Movement:['Idle','Walk','Run','Sprint','Jump','Fall','Land'],
+ Combat:['Attack','Shoot','Cast','Charge','Reload','Block','Dash','Dodge'],
+ Reactions:['Hit','Hurt','Stun','Knockback','Death','Revive'],
+ Interactions:['Spawn','Despawn','Interact','PickUp','Talk'],
+ Special:['Capture','Captured','Escape','Transform','Custom']
+};
+const actions=Object.values(groups).flat().filter(a=>a!=='Custom');
+const looping=new Set(['Idle','Walk','Run','Sprint','Fall','Charge','Block','Stun','Talk','Captured']);
+for(const [label,options] of Object.entries(groups)){
+ const group=document.createElement('optgroup');group.label=label;
+ for(const name of options)group.append(new Option(name,name));
+ $('action').append(group);
+}
 const aliases={quieto:'Idle',reposo:'Idle',caminar:'Walk',correr:'Run',disparo:'Shoot',
  disparar:'Shoot',ataque:'Attack',atacar:'Attack',cargar:'Charge',esquivar:'Dodge',
  saltar:'Jump',golpe:'Hit',captura:'Capture',muerte:'Death',ensayo_de_burbuja:'Shoot'};
 const slug=s=>s.trim().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'');
-for(const name of actions.concat('Custom'))$('action').add(new Option(name,name));
+
 function inferName(data){
  const key=slug(data.name).replace(/_?\d+$/,'');
  for(const [id,dir] of Object.entries(directions).sort((a,b)=>b[1].length-a[1].length)){
-  if(key.startsWith(dir+'_')||key.endsWith('_'+dir)){
+  if(dir&&(key.startsWith(dir+'_')||key.endsWith('_'+dir))){
    if(data.fromImages)data.direction=id;
    const rest=key.startsWith(dir+'_')?key.slice(dir.length+1):key.slice(0,-dir.length-1);
    return actions.find(a=>a.toLowerCase()===rest)||aliases[rest]||data.name;
@@ -20,16 +33,20 @@ function inferName(data){
  }
  return actions.find(a=>a.toLowerCase()===key)||aliases[key]||data.name;
 }
-function setupAction(data){
- data.name=inferName(data);
+function normalizeAction(data){
+ if(!data.custom)data.name=inferName(data);
+ if(data.fromImages&&actions.includes(data.name))data.loop=looping.has(data.name);
  delete data.fromImages;
- const custom=!actions.includes(data.name);
+}
+function setupAction(data){
+ normalizeAction(data);
+ const custom=data.custom||!actions.includes(data.name);
  $('action').value=custom?'Custom':data.name;
  $('custom').hidden=!custom;
  $('name').value=custom?data.name:'';
 }
 function unityName(data){
- return directions[data.direction]+'_'+(slug(data.name)||'animation');
+ return [directions[data.direction],slug(data.name)||'animation',slug(data.ability||'')].filter(Boolean).join('_');
 }
 function updateName(){
  $('unityName').textContent=unityName(clip);
@@ -38,7 +55,9 @@ $('action').onchange=()=>{
  const custom=$('action').value==='Custom';
  $('custom').hidden=!custom;
  clip.name=custom?($('name').value.trim()||'Animation'):$('action').value;
+ clip.custom=custom;
  if(custom)$('name').focus();
+ else $('loop').checked=clip.loop=looping.has(clip.name);
  updateName();changed();
 };
 const canvas = $('canvas'), ctx = canvas.getContext('2d');
@@ -61,9 +80,9 @@ let clip, images, index=0, tool='nozzle', scale=1, dirty=false, playing=false;
 let anchor, bounds, timer, busy=false, bank=[], active=0;
 const frame = () => clip.frames[index];
 const statusText = text => $('status').textContent=text;
-const changed = () => {dirty=true;statusText('Unsaved changes · Save the source to continue editing later.')};
+const changed = () => {demoActive=false;clip.done=false;projectChanged();refresh()};
 window.onbeforeunload = e => { if(dirty){e.preventDefault();e.returnValue=''} };
-const confirmReplace = () => !dirty || confirm('Replace this sequence and discard unsaved changes?');
+const confirmReplace = () => !dirty || confirm('Replace all clips in this project? Save project first to keep unsaved changes.');
 const decode = async src => {
  if(!/^data:image\/png;base64,iVBORw0KGgo/.test(src)) throw Error('Only PNG images are supported.');
  const img=new Image();img.src=src;await img.decode();
@@ -77,7 +96,7 @@ const emptyFrame = (name,png) => ({name,png,points:[],events:[]});
 function validate(data){
  if(data.version!==1 || typeof data.name!=='string' || !data.name.trim() ||
  !Array.from($('dir').options).some(o=>o.value===data.direction) ||
- !Number.isInteger(data.fps)||data.fps<1||data.fps>60||typeof data.loop!=='boolean' ||
+ (data.ability!=null&&typeof data.ability!=='string')||!Number.isInteger(data.fps)||data.fps<1||data.fps>60||typeof data.loop!=='boolean' ||
  !Array.isArray(data.frames)||!data.frames.length||data.frames.length>240) throw Error('Invalid sequence. Open a Studio file with 1 to 240 frames.');
  for(const f of data.frames){
   if(typeof f.name!=='string'||typeof f.png!=='string'||!Array.isArray(f.events)||
@@ -93,50 +112,189 @@ async function load(data){
  validate(data);
  const next=[];
  for(const f of data.frames) next.push(await decode(f.png));
- pause(); clip=data;images=next;scale=1;dirty=false;index=0;
+ pause(); clip=data;images=next;scale=1;index=0;$('ability').value=clip.ability||'';
  setupAction(clip);updateName();$('dir').value=clip.direction;$('fps').value=clip.fps;$('loop').checked=clip.loop;
  $('mirror').checked=false; $('append').checked=false;
  rebuild();statusText('Sequence ready · Images stay in your browser.');
 }
-function setBank(items){
- bank=items;active=0;
- $('bank').hidden=items.length<2;
- $('clips').replaceChildren(...items.map((data,i)=>{
-  const label=Array.from($('dir').options).find(o=>o.value===data.direction).text;
-  return new Option(label+' · '+data.name,i);
- }));
-}
-$('clips').onchange=async()=>{
- const next=+$('clips').value;
- if(busy||!confirmReplace()){$('clips').value=active;return}
- busy=true;
- try{await load(structuredClone(bank[next]));active=next}
- catch(e){$('clips').value=active;statusText(e.message)}
- finally{busy=false}
+const profiles={
+ Player:['Idle','Walk','Run','Shoot','Dash','Hit','Death'],
+ Enemy:['Idle','Walk','Run','Attack','Hit','Captured','Death'],
+ Boss:['Idle','Walk','Attack','Cast','Charge','Stun','Transform','Death'],
+ NPC:['Idle','Walk','Talk','Interact'], Companion:['Idle','Walk','Run','Attack','Dodge'],
+ Environment:['Idle','Interact','Transform'],Projectile:['Spawn','Idle','Despawn'],VFX:['Spawn','Idle','Despawn']
 };
-async function importFiles(list){
+for(const id in profiles){
+ $('profile').add(new Option(id,id));$('newProfile').add(new Option(id,id));
+}
+$('newCharacter').onclick=()=>{
+ if(busy||!clip)return;
+ pause();$('start').showModal();$('newName').focus();
+};
+$('cancelNew').onclick=()=>$('start').close();
+$('firstClip').onclick=()=>{
+ if(!$('newName').value.trim()){$('newName').focus();return}
+ $('starter').click();
+};
+$('starter').onchange=e=>{
+ if(!e.target.files.length)return;
+ const info={name:$('newName').value.trim(),profile:$('newProfile').value};
+ $('start').close();
+ importFiles(e.target.files,false,'',info);
+ e.target.value='';
+};
+let suggestion='', demoActive=true;
+const labelFor=c=>[c.name,c.direction==='none'?'':directions[c.direction].replace('_',' '),c.ability].filter(Boolean).join(' · ');
+function refresh(){
+ $('current').replaceChildren(...bank.map((c,i)=>new Option(labelFor(c),i)));
+ $('current').value=active;
+ $('library').textContent='Animations ('+bank.length+')';
+}
+function projectChanged(){
+ dirty=true;statusText('Unsaved changes · Save project to keep all animations.');
+}
+$('character').oninput=projectChanged;
+$('profile').onchange=projectChanged;
+$('ability').oninput=()=>{
+ clip.ability=$('ability').value.trim();updateName();refresh();changed();
+};
+async function switchClip(next){
+ if(busy||!bank[next]){$('current').value=active;return}
+ busy=true;
+ try{await load(bank[next]);active=next}
+ catch(e){statusText(e.message)}
+ finally{refresh();busy=false}
+}
+$('current').onchange=()=>switchClip(+$('current').value);
+function button(text,fn){
+ const el=document.createElement('button');el.textContent=text;el.onclick=fn;return el;
+}
+function showLibrary(){
+ pause();
+ $('progress').textContent=bank.filter(c=>c.done).length+' / '+bank.length+' ready';
+ $('list').replaceChildren();
+ bank.forEach((c,i)=>{
+  const row=document.createElement('div');row.className='clipRow'+(i===active?' active':'');
+  const thumb=new Image();thumb.src=c.frames[0].png;
+  const done=document.createElement('input');done.type='checkbox';done.checked=!!c.done;
+  done.onchange=()=>{demoActive=false;c.done=done.checked;projectChanged();showLibrary()};
+  const label=document.createElement('label');label.append(done,'Ready');
+  const remove=button('Remove',async()=>{
+   if(!confirm('Remove '+labelFor(c)+' from this project?'))return;
+   if(i===active){
+    await switchClip(i===0?1:0);
+    if(active===i)return;
+   }
+   bank.splice(i,1);if(i<active)active--;
+   projectChanged();refresh();showLibrary();
+  });
+  remove.disabled=bank.length===1;
+  row.append(thumb,button(labelFor(c)+' · '+c.frames.length+' frames',async()=>{
+   $('collection').close();await switchClip(i);
+  }),label,remove);$('list').append(row);
+ });
+ const profile=$('profile').value;
+ $('suggestionTitle').textContent=profile+' suggestions';
+ $('suggestions').replaceChildren();
+ for(const action of profiles[profile]){
+  const present=bank.some(c=>c.name===action);
+  const b=button((present?'✓ ':'＋ ')+action,()=>pickAdd(action));
+  b.disabled=present;$('suggestions').append(b);
+ }
+ if(!$('collection').open)$('collection').showModal();
+}
+$('library').onclick=showLibrary;
+$('closeLibrary').onclick=()=>$('collection').close();
+$('duplicate').onclick=async()=>{
+ const copy=structuredClone(clip);copy.done=false;
+ copy.name+=' Copy';copy.custom=true;
+ $('collection').close();demoActive=false;bank.push(copy);await switchClip(bank.length-1);projectChanged();
+};
+function pickAdd(action=''){
+ $('collection').close();suggestion=action;
+ $('addFiles').accept=action?'image/png,.meta':'image/png,.meta,.capclip,.json';
+ $('addFiles').click();
+}
+$('add').onclick=$('addLibrary').onclick=()=>pickAdd();
+$('addFiles').oncancel=()=>{suggestion=''};
+function setProject(items,at=0){
+ bank=items;active=at;refresh();
+}
+function packingSettings(){
+ return {limit:$('limit').value,pad:$('pad').value,trim:$('trim').checked,bleed:$('bleed').checked,format:$('format').value};
+}
+function restoreSettings(settings={}){
+ for(const id of ['limit','pad','trim','bleed','format']){
+  const el=$(id),value=settings[id];
+  if(typeof value==='boolean'&&el.type==='checkbox')el.checked=value;
+  if(el.options&&Array.from(el.options).some(o=>o.value===value))el.value=value;
+ }
+}
+function projectInfo(){
+ return {version:1,name:$('character').value.trim()||'My character',profile:$('profile').value};
+}
+function exportFile(data,ext){
+ const blob=new Blob([JSON.stringify(data)],{type:'application/octet-stream'});
+ if(blob.size>100*1024*1024)throw Error('Over 100 MB. Split this project into smaller files.');
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+ a.download=(slug(data.name)||'character')+ext;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+}
+$('saveProject').onclick=()=>{
+ pause();
+ try{
+  exportFile({...projectInfo(),settings:packingSettings(),active,clips:bank},'.capstudio');
+  dirty=false;statusText('Project saved · Reopen the .capstudio file to keep editing.');
+ }catch(e){statusText(e.message)}
+};
+async function openProject(file){
+ const data=JSON.parse(await file.text());
+ if(data.version!==1||!Array.isArray(data.clips)||!data.clips.length||!Object.hasOwn(profiles,data.profile)||
+    typeof data.name!=='string'||!Number.isInteger(data.active)||!data.clips[data.active])throw Error('Invalid project.');
+ data.clips.forEach(validate);
+ await load(data.clips[data.active]);
+ $('character').value=data.name;$('profile').value=data.profile;
+ restoreSettings(data.settings);setProject(data.clips,data.active);
+ dirty=false;demoActive=false;
+}
+async function importFiles(list,add=false,action='',newProject=null){
  if(busy||!list.length)return;
  busy=true;pause();
  try{
   const files=Array.from(list).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
   await ready;
-  if(files.reduce((sum,f)=>sum+f.size,0)>100*1024*1024) throw Error('Import up to 100 MB at a time.');
-  if(files.every(f=>/\.(capclip|json)$/i.test(f.name))){
-   if(!confirmReplace())return;
-   const clips=await Promise.all(files.map(async file=>unpack(JSON.parse(await file.text()))));
-   clips.forEach(validate);
-   await load(structuredClone(clips[0]));setBank(clips);
+  if(files.reduce((sum,f)=>sum+f.size,0)>100*1024*1024)throw Error('Import up to 100 MB at a time.');
+  if(files.length===1&&/\.capstudio$/i.test(files[0].name)){
+   if(confirmReplace())await openProject(files[0]);return;
+  }
+  const source=files.every(f=>/\.(capclip|json)$/i.test(f.name));
+  const append=!newProject&&!source&&!add&&$('append').checked&&!files.some(f=>/\.meta$/i.test(f.name));
+  if(!newProject&&!source&&!append&&bank.length>1)add=true;
+  if(!append&&!add&&(!demoActive||newProject)&&!confirmReplace())return;
+  let incoming;
+  if(source){
+   incoming=await Promise.all(files.map(async file=>unpack(JSON.parse(await file.text()))));
   }else if(files.some(f=>/\.meta$/i.test(f.name))){
-   if(!confirmReplace())return;
-   await openSheet(files);setBank([]);changed();
+   incoming=[await openSheet(files)];
   }else{
-   const append=$('append').checked;
-   if(!append&&!confirmReplace())return;
    const data=append?{...clip,frames:[...clip.frames]}:{version:1,fromImages:true,name:files[0].name.replace(/\.png$/i,''),fps:10,direction:$('dir').value,loop:true,frames:[]};
    for(const file of files)data.frames.push(emptyFrame(file.name,await read(file)));
    delete data.sheetW;delete data.sheetH;
-   await load(data);setBank([]);changed();
+   incoming=[data];
   }
+  incoming.forEach(validate);
+  if(action){incoming[0].name=action;incoming[0].direction=$('dir').value}
+  if(newProject)for(const c of incoming)if(c.fromImages)c.direction=['VFX','Environment','Projectile'].includes(newProject.profile)?'none':'down';
+  incoming.forEach(normalizeAction);
+  await load(incoming[0]);
+  if(append){clip.done=false;bank[active]=clip;refresh()}
+  else if(add&&!demoActive)setProject(bank.concat(incoming),bank.length);
+  else setProject(incoming);
+  demoActive=false;
+  if(newProject){
+   $('character').value=newProject.name;$('profile').value=newProject.profile;
+   $('newName').value='';
+  }
+  if(newProject||add||append||!source||bank.length>1)projectChanged();else dirty=false;
  }catch(err){statusText('Could not open file. '+err.message)}
  finally{busy=false}
 }
@@ -147,8 +305,7 @@ function save(){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
  a.download=unityName(clip)+'.capclip';
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
- if(bank.length)bank[active]=structuredClone(clip);
- dirty=false;statusText('Source exported · Reopen the .capclip in Studio or import it into Unity.');
+ statusText('Clip exported · Save project to keep the entire library.');
 }
 function rebuild(){
  $('strip').replaceChildren();
@@ -282,12 +439,16 @@ $('zoomIn').onclick=()=>{scale=Math.min(4,scale*1.25);draw()};
 $('zoomOut').onclick=()=>{scale=Math.max(.25,scale/1.25);draw()};
 for(const id of ['visible','onion','mirror'])$(id).onchange=draw;
 $('import').onclick=()=>$('png').click();$('open').onclick=()=>$('file').click();
-for(const id of ['png','file'])$(id).onchange=e=>{importFiles(e.target.files);e.target.value=''};
+for(const id of ['png','file','addFiles'])$(id).onchange=e=>{
+ const add=id==='addFiles';
+ importFiles(e.target.files,add,add?suggestion:'');
+ suggestion='';e.target.value='';
+};
 $('save').onclick=save;
 window.ondragover=e=>e.preventDefault();
-window.ondrop=e=>{e.preventDefault();importFiles(e.dataTransfer.files)};
+window.ondrop=e=>{e.preventDefault();if(!document.querySelector('dialog[open]'))importFiles(e.dataTransfer.files,bank.length>1&&!$('append').checked)};
 window.onkeydown=e=>{
- if($('atlas').open||!clip||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+ if(document.querySelector('dialog[open]')||!clip||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
  const id={Space:'play',ArrowLeft:'prev',ArrowRight:'next'}[e.code];
  if(id){e.preventDefault();if(!e.repeat)$(id).click()}
 };
@@ -331,7 +492,7 @@ function example(){
   f.points.push({id:'box',x:.26,y:.11,w:.32,h:.68});
   if(i===4)f.events.push('fire');data.frames.push(f);
  }
- setBank([]);return load(data);
+ return load(data).then(()=>{setProject([data]);$('profile').value='Player';$('character').value='My character';dirty=false;demoActive=true});
 }
 $('demo').onclick=()=>{if(confirmReplace())example()};
 document.querySelector('main').inert=true;
@@ -358,7 +519,7 @@ async function openSheet(files){
  }
  if(!frames.length)throw Error('The .meta file must contain multiple sprite rectangles.');
  frames.sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
- await load({version:1,fromImages:true,name:png.name.slice(0,-4),sheetW:img.width,sheetH:img.height,fps:10,direction:$('dir').value,loop:true,frames});
+ return {version:1,fromImages:true,name:png.name.slice(0,-4),sheetW:img.width,sheetH:img.height,fps:10,direction:$('dir').value,loop:true,frames};
 }
 async function unpack(data){
  if(data.version!==2)return data;
@@ -372,16 +533,16 @@ async function unpack(data){
   c.getContext('2d').drawImage(img,x,y,w,h,left,top,w,h);
   return {name:f.name,events:f.events,points:f.points,png:c.toDataURL()};
  });
- return {version:1,name:data.name,fps:data.fps,loop:data.loop,direction:data.direction,frames};
+ return {version:1,name:data.name,custom:data.custom,ability:data.ability,fps:data.fps,loop:data.loop,direction:data.direction,frames};
 }
-function crop(img,i){
+function crop(img,i,sourceFrame=clip.frames[i]){
  const sourceW=img.width,sourceH=img.height;
  let left=0,top=0,right=sourceW,bottom=sourceH;
  if($('trim').checked){
   const c=surface(sourceW,sourceH),g=c.getContext('2d');
   g.drawImage(img,0,0);
   const rgba=g.getImageData(0,0,sourceW,sourceH).data;
-  const base=clip.frames[i].points.find(p=>p.id==='feet')||{x:.5,y:.5};
+  const base=sourceFrame.points.find(p=>p.id==='feet')||{x:.5,y:.5};
   left=Math.min(sourceW-1,Math.floor(base.x*sourceW));
   top=Math.min(sourceH-1,Math.floor((1-base.y)*sourceH));
   right=left+1;bottom=top+1;
@@ -464,7 +625,7 @@ function renderAtlas(){
  sheet.classList.remove('full');sheet.width=1;sheet.height=1;
  $('atlasSave').disabled=$('sheetSave').disabled=true;
  try{
-  const rects=images.map(crop);
+  const rects=images.map((img,i)=>crop(img,i));
   const layout=pack(rects,+$('pad').value,+$('limit').value);
   if(!layout)throw Error('The frames do not fit. Increase the maximum side or split the sequence. Resolution is unchanged.');
   const {w,h,result}=layout;
@@ -501,3 +662,94 @@ function downloadAtlas(png){
 }
 $('atlasSave').onclick=()=>downloadAtlas(false);
 $('sheetSave').onclick=()=>downloadAtlas(true);
+
+// Pack frames from different clips together. Split a batch when it exceeds one page.
+const packingControls=['limit','pad','bleed','trim','format'];
+for(const id of packingControls){
+ const label=$(id).closest('label').cloneNode(true);
+ const field=label.querySelector('input,select');
+ field.id='bundle_'+id;
+ field.onchange=()=>{
+  if(field.type==='checkbox')$(id).checked=field.checked;else $(id).value=field.value;
+  projectChanged();$('pages').replaceChildren();$('report').textContent='';
+ };
+ $('packing').append(label);
+}
+$('exportProject').onclick=()=>{
+ if(busy||!clip)return;
+ pause();
+ for(const id of packingControls){
+  const target=$('bundle_'+id);
+  if(target.type==='checkbox')target.checked=$(id).checked;else target.value=$(id).value;
+ }
+ $('pages').replaceChildren();
+ $('report').textContent='';
+ $('summary').textContent=projectInfo().name+' · '+$('profile').value+' · '+bank.length+' clips · '+
+ bank.filter(c=>c.done).length+' ready. All clips, including drafts, will be exported.';
+ $('bundle').showModal();
+};
+$('closeBundle').onclick=()=>$('bundle').close();
+$('bundle').oncancel=e=>{if(busy)e.preventDefault()};
+function pagePreview(sheet,n){
+ const figure=document.createElement('figure'),img=new Image(),caption=document.createElement('figcaption');
+ img.src=sheet.toDataURL();caption.textContent='Page '+(n+1)+' · '+sheet.width+' × '+sheet.height;
+ figure.append(img,caption);$('pages').append(figure);
+ return img.src;
+}
+async function buildCharacter(){
+ const keys=new Set(),format=$('format').value;
+ const output={...projectInfo(),format,pages:[],clips:[]};
+ const jobs=[];
+ for(const c of bank){
+  validate(c);
+  const key=unityName(c);
+  if(keys.has(key))throw Error('Duplicate clip “'+key+'”. Change its direction, animation or ability ID.');
+  keys.add(key);
+  const frames=c.frames.map(f=>{
+   const target={name:f.name,points:f.points,events:f.events};
+   jobs.push({source:f,target});
+   return target;
+  });
+  output.clips.push({version:2,name:c.name,direction:c.direction,unityName:key,ability:c.ability||'',fps:c.fps,loop:c.loop,frames});
+ }
+ let pixels=0;
+ const limit=+$('limit').value,pad=+$('pad').value;
+ function packPage(items){
+  const layout=pack(items.map(({rect},i)=>({...rect,i})),pad,limit);
+  if(!layout){
+   if(items.length===1)throw Error(items[0].source.name+' exceeds the page limit. Increase Maximum side.');
+   const half=Math.ceil(items.length/2);
+   packPage(items.slice(0,half));packPage(items.slice(half));return;
+  }
+  const {w,h,result}=layout;
+  const sheet=surface(w,h),g=sheet.getContext('2d');
+  items.forEach(({img,target},i)=>{
+   blit(g,img,result[i]);target.rect={...result[i],page:output.pages.length};
+  });
+  const png=pagePreview(sheet,output.pages.length);
+  if(png==='data:,')throw Error('Unable to encode atlas.');
+  output.pages.push(png);pixels+=w*h;sheet.width=0;
+ }
+ let batch=[],area=0;
+ for(const job of jobs){
+  const img=await decode(job.source.png);
+  const rect=crop(img,0,job.source);
+  const cost=align(rect.w+2*pad)*align(rect.h+2*pad);
+  if(batch.length&&(area+cost>limit*limit||batch.length>=96)){
+   packPage(batch);batch=[];area=0;
+   await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  area+=cost;batch.push({...job,rect,img});
+ }
+ if(batch.length)packPage(batch);
+ exportFile(output,'.capcharacter');
+ $('report').textContent=jobs.length+' frames · '+output.pages.length+' atlas pages · '+mb(pixels*(format==='bc3'?1:4))+' estimated GPU memory. Save project separately for editing.';
+}
+$('build').onclick=async()=>{
+ if(busy)return;
+ busy=true;$('pages').replaceChildren();$('report').textContent='Packing frames…';
+ $('bundle').querySelectorAll('button,select,input').forEach(el=>el.disabled=true);
+ try{await buildCharacter()}
+ catch(e){$('pages').replaceChildren();$('report').textContent=e.message}
+ finally{busy=false;$('bundle').querySelectorAll('button,select,input').forEach(el=>el.disabled=false)}
+};
