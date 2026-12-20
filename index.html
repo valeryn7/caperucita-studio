@@ -71,8 +71,10 @@
 <div class="toolbar"><h2>Export character</h2><button id="closeBundle">Back to editor ×</button></div>
 <div class="libraryBody"><p id="summary"></p>
 <div id="packing"></div>
+<button id="previewPages">Preview atlases</button>
 <button id="build" class="red">Pack &amp; export .capcharacter ↓</button>
-<p role="status" id="report"></p><div id="pages"></div>
+<p role="status" id="report"></p>
+<details id="duplicates" hidden><summary></summary><ul></ul></details><div id="pages"></div>
 </div></dialog>
 <dialog id="atlas">
 <div class="toolbar"><h2>Unity Atlas</h2><button id="back">Back to editor ×</button></div>
@@ -80,6 +82,7 @@
 <div class="sheet"><canvas id="sheet"></canvas></div>
 <div class="options">
 <label>Maximum side<select id="limit"><option>512</option><option>1024</option><option selected>2048</option><option>4096</option></select></label>
+<label><input type="checkbox" id="reuse" checked> Reuse identical frames</label>
 <label><input type="checkbox" id="trim" checked> Trim transparency</label>
 <label>Padding per side<select id="pad"><option value="1">1 px</option><option value="2" selected>2 px</option><option value="4">4 px</option><option value="8">8 px</option></select></label>
 <label><input type="checkbox" id="bleed" checked> Extrude edges by 1 px</label>

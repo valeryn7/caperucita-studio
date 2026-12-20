@@ -221,10 +221,11 @@ function setProject(items,at=0){
  bank=items;active=at;refresh();
 }
 function packingSettings(){
- return {limit:$('limit').value,pad:$('pad').value,trim:$('trim').checked,bleed:$('bleed').checked,format:$('format').value};
+ return {reuse:$('reuse').checked,limit:$('limit').value,pad:$('pad').value,trim:$('trim').checked,bleed:$('bleed').checked,format:$('format').value};
 }
 function restoreSettings(settings={}){
- for(const id of ['limit','pad','trim','bleed','format']){
+ $('reuse').checked=true;
+ for(const id of ['limit','pad','trim','bleed','format','reuse']){
   const el=$(id),value=settings[id];
   if(typeof value==='boolean'&&el.type==='checkbox')el.checked=value;
   if(el.options&&Array.from(el.options).some(o=>o.value===value))el.value=value;
@@ -591,21 +592,99 @@ function pack(rects,pad,limit){
     const {x,y}=choice,r=x+item.w,b=y+item.h;
     result[item.i]={...rects[item.i],x:x+pad,y:y+pad};
     w=Math.max(w,r);h=Math.max(h,b);
-    const next=[];
-    for(const f of free){
-     if(f.x>=r||f.r<=x||f.y>=b||f.b<=y){next.push(f);continue}
-     if(f.x<x)next.push({...f,r:x});
-     if(f.r>r)next.push({...f,x:r});
-     if(f.y<y)next.push({...f,b:y});
-     if(f.b>b)next.push({...f,y:b});
-    }
-    free=next.filter((a,k)=>!next.some((q,j)=>j!==k&&q.x<=a.x&&q.y<=a.y&&q.r>=a.r&&q.b>=a.b&&
-      (j<k||q.x<a.x||q.y<a.y||q.r>a.r||q.b>a.b)));
+    free=splitSpace(free,x,y,r,b);
    }
    if(result.filter(Boolean).length===items.length&&(!best||w*h<best.w*best.h))best={w,h,result};
   }
  }
  return best;
+}
+// Canonicalize decoded pixels using the same canvas and encoder as the export.
+// Source filenames, PNG metadata, marker positions and event lists are not keys.
+function pixelKey(img,left,top,w,h){
+ const c=surface(w,h);
+ c.getContext('2d').drawImage(img,left,top,w,h,0,0,w,h);
+ const key=c.toDataURL('image/png');
+ c.width=0;
+ if(key==='data:,')throw Error('Unable to compare image pixels.');
+ return key;
+}
+function frameIndex(){
+ const keys=new Map(),unique=[];
+ function add(img,source,target,clipKey,position){
+  const rect=crop(img,0,source);
+  const use=$('reuse').checked;
+  const key=use?pixelKey(img,0,0,img.width,img.height):null;
+  let item=use&&keys.get(key);
+  if(!item){
+   item={source,rect,refs:[]};
+   unique.push(item);
+   if(use)keys.set(key,item);
+  }else{
+   // Include every pivot in the shared crop, even when it lies in empty space.
+   const a=item.rect;
+   const right=Math.max(a.left+a.w,rect.left+rect.w);
+   const bottom=Math.max(a.top+a.h,rect.top+rect.h);
+   a.left=Math.min(a.left,rect.left);a.top=Math.min(a.top,rect.top);
+   a.w=right-a.left;a.h=bottom-a.top;
+  }
+  item.refs.push({target,clipKey,position});
+ }
+ return {add,unique};
+}
+function setPlacement(item,x,y,page){
+ for(const {target,position} of item.refs)target.rect={...item.rect,x,y,i:position,page};
+}
+function splitSpace(free,x,y,r,b){
+ const next=[];
+ for(const f of free){
+  if(f.x>=r||f.r<=x||f.y>=b||f.b<=y){next.push(f);continue}
+  if(f.x<x)next.push({...f,r:x});
+  if(f.r>r)next.push({...f,x:r});
+  if(f.y<y)next.push({...f,b:y});
+  if(f.b>b)next.push({...f,y:b});
+ }
+ return next.filter((a,k)=>!next.some((q,j)=>j!==k&&q.x<=a.x&&q.y<=a.y&&q.r>=a.r&&q.b>=a.b&&
+   (j<k||q.x<a.x||q.y<a.y||q.r>a.r||q.b>a.b)));
+}
+// Try all open pages before allocating another. Minimize page count, then GPU area.
+function planPages(items,pad,limit){
+ const cells=items.map(item=>({item,w:align(item.rect.w+2*pad),h:align(item.rect.h+2*pad)}));
+ for(const cell of cells)if(Math.max(cell.w,cell.h)>limit)
+  throw Error(cell.item.source.name+' exceeds the page limit. Increase Maximum side.');
+ let best=null;
+ for(const score of [c=>c.w*c.h,c=>c.h,c=>c.w,c=>Math.max(c.w,c.h)]){
+  const pages=[];
+  for(const cell of [...cells].sort((a,b)=>score(b)-score(a))){
+   let cost=Infinity,page,x=0,y=0;
+   for(const candidate of pages)for(const f of candidate.free){
+    const dx=f.r-f.x-cell.w,dy=f.b-f.y-cell.h;
+    if(dx<0||dy<0)continue;
+    const value=Math.min(dx,dy)*10000+Math.max(dx,dy);
+    if(value<cost){page=candidate;cost=value;x=f.x;y=f.y}
+   }
+   if(!page){
+    page={free:[{x:0,y:0,r:limit,b:limit}],w:0,h:0,placed:[]};
+    pages.push(page);
+   }
+   const r=x+cell.w,b=y+cell.h;
+   page.free=splitSpace(page.free,x,y,r,b);
+   page.w=Math.max(page.w,r);page.h=Math.max(page.h,b);
+   page.placed.push({item:cell.item,x:x+pad,y:y+pad});
+  }
+  const area=pages.reduce((sum,p)=>sum+p.w*p.h,0);
+  if(!best||pages.length<best.pages.length||(pages.length===best.pages.length&&area<best.area))
+   best={pages,area};
+ }
+ for(const p of best.pages){
+  if(p.placed.length>96)continue; // Bound extra optimization work, never split a valid page.
+  const compact=pack(p.placed.map(({item},i)=>({...item.rect,i})),pad,limit);
+  if(compact&&compact.w*compact.h<p.w*p.h){
+   p.w=compact.w;p.h=compact.h;
+   p.placed.forEach((entry,i)=>{entry.x=compact.result[i].x;entry.y=compact.result[i].y});
+  }
+ }
+ return best.pages;
 }
 function blit(g,img,{left,top,x,y,w,h}){
  g.drawImage(img,left,top,w,h,x,y,w,h);
@@ -625,13 +704,20 @@ function renderAtlas(){
  sheet.classList.remove('full');sheet.width=1;sheet.height=1;
  $('atlasSave').disabled=$('sheetSave').disabled=true;
  try{
-  const rects=images.map((img,i)=>crop(img,i));
+  const pool=frameIndex();
+  const frames=clip.frames.map(({name,events,points})=>({name,events,points}));
+  images.forEach((img,i)=>pool.add(img,clip.frames[i],frames[i],unityName(clip),i));
+  const rects=pool.unique.map(({rect},i)=>({...rect,i}));
   const layout=pack(rects,+$('pad').value,+$('limit').value);
   if(!layout)throw Error('The frames do not fit. Increase the maximum side or split the sequence. Resolution is unchanged.');
   const {w,h,result}=layout;
   sheet.width=w;sheet.height=h;
   const g=sheet.getContext('2d',{willReadFrequently:true});
-  result.forEach((r,i)=>blit(g,images[i],r));
+  result.forEach((r,i)=>{
+   const item=pool.unique[i];
+   setPlacement(item,r.x,r.y,0);
+   blit(g,images[item.refs[0].position],r);
+  });
   const atlas=sheet.toDataURL();
   if(atlas==='data:,')throw Error('The browser could not generate the texture.');
   const pixels=w*h,source=images.reduce((sum,img)=>sum+img.width*img.height,0);
@@ -639,8 +725,9 @@ function renderAtlas(){
   const delta=((pixels/(prior||source)-1)*100).toFixed(1);
   const format=$('format').value;
   packed={...clip,version:2,unityName:unityName(clip),name:clip.name.trim()||'animation',format,atlas,
-   frames:clip.frames.map(({name,events,points},i)=>({name,events,points,rect:result[i]}))};
-  $('stats').textContent=[w+' × '+h+' px · '+result.length+' frames',
+   frames};
+  $('stats').textContent=[w+' × '+h+' px · '+frames.length+' frames',
+   result.length+' packed · '+(frames.length-result.length)+' reused',
    (delta>0?'+':'')+delta+' % area vs. '+(prior?'original sheet':'separate PNGs'),
    'PNG on disk · '+mb(atob(atlas.split(',')[1]).length),
    'GPU RGBA32 · '+mb(pixels*4),'GPU BC3 · '+mb(pixels)].join('\n');
@@ -650,7 +737,7 @@ function renderAtlas(){
 $('atlasOpen').onclick=async()=>{await ready;if(busy)return;pause();$('atlas').showModal();renderAtlas()};
 $('back').onclick=()=>$('atlas').close();
 $('sheet').onclick=()=>$('sheet').classList.toggle('full');
-for(const id of ['trim','limit','pad','bleed','format'])$(id).onchange=renderAtlas;
+for(const id of ['trim','limit','pad','bleed','format','reuse'])$(id).onchange=renderAtlas;
 function downloadAtlas(png){
  if(!packed)return;
  const blob=png?null:new Blob([JSON.stringify(packed)],{type:'application/octet-stream'});
@@ -663,15 +750,23 @@ function downloadAtlas(png){
 $('atlasSave').onclick=()=>downloadAtlas(false);
 $('sheetSave').onclick=()=>downloadAtlas(true);
 
-// Pack frames from different clips together. Split a batch when it exceeds one page.
-const packingControls=['limit','pad','bleed','trim','format'];
+// The character preview and download always use the same generated textures.
+let prepared=null;
+function clearPreview(){
+ prepared=null;
+ $('pages').replaceChildren();$('report').textContent='';
+ $('duplicates').hidden=true;$('duplicates').open=false;
+ $('duplicates').querySelector('ul').replaceChildren();
+}
+
+const packingControls=['limit','pad','bleed','trim','format','reuse'];
 for(const id of packingControls){
  const label=$(id).closest('label').cloneNode(true);
  const field=label.querySelector('input,select');
  field.id='bundle_'+id;
  field.onchange=()=>{
   if(field.type==='checkbox')$(id).checked=field.checked;else $(id).value=field.value;
-  projectChanged();$('pages').replaceChildren();$('report').textContent='';
+  projectChanged();clearPreview();
  };
  $('packing').append(label);
 }
@@ -682,74 +777,91 @@ $('exportProject').onclick=()=>{
   const target=$('bundle_'+id);
   if(target.type==='checkbox')target.checked=$(id).checked;else target.value=$(id).value;
  }
- $('pages').replaceChildren();
- $('report').textContent='';
+ clearPreview();
  $('summary').textContent=projectInfo().name+' · '+$('profile').value+' · '+bank.length+' clips · '+
  bank.filter(c=>c.done).length+' ready. All clips, including drafts, will be exported.';
  $('bundle').showModal();
 };
 $('closeBundle').onclick=()=>$('bundle').close();
 $('bundle').oncancel=e=>{if(busy)e.preventDefault()};
-function pagePreview(sheet,n){
+$('bundle').onclose=clearPreview;
+function pagePreview(sheet,n,placed){
  const figure=document.createElement('figure'),img=new Image(),caption=document.createElement('figcaption');
- img.src=sheet.toDataURL();caption.textContent='Page '+(n+1)+' · '+sheet.width+' × '+sheet.height;
- figure.append(img,caption);$('pages').append(figure);
+ const labels=new Set(placed.flatMap(({item})=>item.refs.map(ref=>ref.clipKey)));
+ img.src=sheet.toDataURL();
+ if(img.src==='data:,')throw Error('Unable to encode atlas.');
+ img.alt='Atlas page '+(n+1);
+ caption.textContent='Page '+(n+1)+' · '+sheet.width+' × '+sheet.height+' · '+placed.length+' packed';
+ const list=document.createElement('small');list.textContent=[...labels].join(' · ');
+ const link=document.createElement('a');link.href=img.src;
+ link.download=(slug(projectInfo().name)||'character')+'_atlas_'+(n+1)+'.png';
+ link.textContent='Download PNG ↓';
+ figure.append(img,caption,list,link);$('pages').append(figure);
  return img.src;
+}
+function showDuplicates(unique){
+ const rows=unique.filter(u=>u.refs.length>1);
+ if(!rows.length)return;
+ const details=$('duplicates');details.hidden=false;
+ details.querySelector('summary').textContent='Shared drawings ('+rows.length+')';
+ const list=details.querySelector('ul');
+ for(const {refs} of rows){
+  const row=document.createElement('li');
+  row.textContent=refs.map(r=>r.clipKey+' #'+(r.position+1)).join(' · ');
+  list.append(row);
+ }
 }
 async function buildCharacter(){
  const keys=new Set(),format=$('format').value;
  const output={...projectInfo(),format,pages:[],clips:[]};
- const jobs=[];
+ const pool=frameIndex();
+ let count=0,pixels=0;
  for(const c of bank){
   validate(c);
   const key=unityName(c);
   if(keys.has(key))throw Error('Duplicate clip “'+key+'”. Change its direction, animation or ability ID.');
   keys.add(key);
-  const frames=c.frames.map(f=>{
-   const target={name:f.name,points:f.points,events:f.events};
-   jobs.push({source:f,target});
-   return target;
-  });
+  const frames=[];
+  for(const source of c.frames){
+   const target={name:source.name,points:source.points,events:source.events};
+   const img=await decode(source.png);
+   pool.add(img,source,target,key,frames.length);
+   frames.push(target);
+   if(++count%16===0){
+    $('report').textContent='Checking frames… '+count;
+    await new Promise(resolve=>setTimeout(resolve,0));
+   }
+  }
   output.clips.push({version:2,name:c.name,direction:c.direction,unityName:key,ability:c.ability||'',fps:c.fps,loop:c.loop,frames});
  }
- let pixels=0;
- const limit=+$('limit').value,pad=+$('pad').value;
- function packPage(items){
-  const layout=pack(items.map(({rect},i)=>({...rect,i})),pad,limit);
-  if(!layout){
-   if(items.length===1)throw Error(items[0].source.name+' exceeds the page limit. Increase Maximum side.');
-   const half=Math.ceil(items.length/2);
-   packPage(items.slice(0,half));packPage(items.slice(half));return;
-  }
-  const {w,h,result}=layout;
+ const pages=planPages(pool.unique,+$('pad').value,+$('limit').value);
+ for(const {placed,w,h} of pages){
   const sheet=surface(w,h),g=sheet.getContext('2d');
-  items.forEach(({img,target},i)=>{
-   blit(g,img,result[i]);target.rect={...result[i],page:output.pages.length};
-  });
-  const png=pagePreview(sheet,output.pages.length);
-  if(png==='data:,')throw Error('Unable to encode atlas.');
-  output.pages.push(png);pixels+=w*h;sheet.width=0;
- }
- let batch=[],area=0;
- for(const job of jobs){
-  const img=await decode(job.source.png);
-  const rect=crop(img,0,job.source);
-  const cost=align(rect.w+2*pad)*align(rect.h+2*pad);
-  if(batch.length&&(area+cost>limit*limit||batch.length>=96)){
-   packPage(batch);batch=[];area=0;
-   await new Promise(resolve=>setTimeout(resolve,0));
+  const page=output.pages.length;
+  $('report').textContent='Rendering atlas '+(page+1)+' of '+pages.length+'…';
+  for(const {item,x,y} of placed){
+   setPlacement(item,x,y,page);
+   blit(g,await decode(item.source.png),{...item.rect,x,y});
   }
-  area+=cost;batch.push({...job,rect,img});
+  output.pages.push(pagePreview(sheet,page,placed));pixels+=w*h;sheet.width=0;
  }
- if(batch.length)packPage(batch);
- exportFile(output,'.capcharacter');
- $('report').textContent=jobs.length+' frames · '+output.pages.length+' atlas pages · '+mb(pixels*(format==='bc3'?1:4))+' estimated GPU memory. Save project separately for editing.';
+ showDuplicates(pool.unique);
+ $('report').textContent=count+' frames · '+pool.unique.length+' packed · '+(count-pool.unique.length)+
+  ' reused · '+pages.length+' atlas page'+(pages.length===1?'':'s')+' · '+mb(pixels*(format==='bc3'?1:4))+' estimated GPU memory.';
+ return output;
 }
-$('build').onclick=async()=>{
+async function prepareCharacter(download){
  if(busy)return;
- busy=true;$('pages').replaceChildren();$('report').textContent='Packing frames…';
+ busy=true;
  $('bundle').querySelectorAll('button,select,input').forEach(el=>el.disabled=true);
- try{await buildCharacter()}
- catch(e){$('pages').replaceChildren();$('report').textContent=e.message}
+ try{
+  if(!prepared){
+   clearPreview();$('report').textContent='Packing frames…';
+   prepared=await buildCharacter();
+  }
+  if(download)exportFile(prepared,'.capcharacter');
+ }catch(e){clearPreview();$('report').textContent=e.message}
  finally{busy=false;$('bundle').querySelectorAll('button,select,input').forEach(el=>el.disabled=false)}
-};
+}
+$('previewPages').onclick=()=>prepareCharacter(false);
+$('build').onclick=()=>prepareCharacter(true);
