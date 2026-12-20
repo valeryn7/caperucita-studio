@@ -82,14 +82,18 @@ async function importFiles(list){
   if(files.reduce((sum,f)=>sum+f.size,0)>100*1024*1024) throw Error('Usá menos de 100 MB por importación.');
   if(files.every(f=>/\.(capclip|json)$/i.test(f.name))){
    if(!confirmReplace())return;
-   const clips=await Promise.all(files.map(async file=>JSON.parse(await file.text())));
+   const clips=await Promise.all(files.map(async file=>unpack(JSON.parse(await file.text()))));
    clips.forEach(validate);
    await load(structuredClone(clips[0]));setBank(clips);
+  }else if(files.some(f=>/\.meta$/i.test(f.name))){
+   if(!confirmReplace())return;
+   await openSheet(files);setBank([]);changed();
   }else{
    const append=$('append').checked;
    if(!append&&!confirmReplace())return;
    const data=append?{...clip,frames:[...clip.frames]}:{version:1,name:files[0].name.replace(/\.png$/i,''),fps:10,direction:$('dir').value,loop:true,frames:[]};
    for(const file of files)data.frames.push(emptyFrame(file.name,await read(file)));
+   delete data.sheetW;delete data.sheetH;
    await load(data);setBank([]);changed();
   }
  }catch(err){statusText('No se pudo abrir. '+err.message)}
@@ -242,7 +246,7 @@ $('save').onclick=save;
 window.ondragover=e=>e.preventDefault();
 window.ondrop=e=>{e.preventDefault();importFiles(e.dataTransfer.files)};
 window.onkeydown=e=>{
- if(!clip||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+ if($('atlas').open||!clip||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
  const id={Space:'play',ArrowLeft:'prev',ArrowRight:'next'}[e.code];
  if(id){e.preventDefault();if(!e.repeat)$(id).click()}
 };
@@ -291,3 +295,168 @@ function example(){
 $('demo').onclick=()=>{if(confirmReplace())example()};
 document.querySelector('main').inert=true;
 const ready = example().finally(()=>document.querySelector('main').inert=false);
+
+// Atlas coordinates use the top-left corner. Marks remain in original, bottom-left space.
+function surface(w,h){
+ const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d',{willReadFrequently:true});return c;
+}
+async function openSheet(files){
+ const png=files.find(f=>/\.png$/i.test(f.name));
+ const meta=files.find(f=>f.name===png?.name+'.meta');
+ if(!meta||files.length!==2)throw Error('Elegí juntos un PNG y su archivo .png.meta de Unity.');
+ const img=await decode(await read(png));
+ const text=(await meta.text()).split('spriteSheet:')[1]||'';
+ const re=/name: ([^\r\n]+)\s+rect:\s+(?:serializedVersion: \d+\s+)?x: (\d+)\s+y: (\d+)\s+width: (\d+)\s+height: (\d+)/g;
+ const frames=[];
+ for(const [,name,sx,sy,sw,sh] of text.matchAll(re)){
+  const x=+sx,y=+sy,w=+sw,h=+sh;
+  if(!w||!h||x+w>img.width||y+h>img.height||frames.length>=240)throw Error('Revisá los rectángulos del .meta.');
+  const c=surface(w,h);
+  c.getContext('2d').drawImage(img,x,img.height-y-h,w,h,0,0,w,h);
+  frames.push(emptyFrame(name+'.png',c.toDataURL()));
+ }
+ if(!frames.length)throw Error('El .meta debe tener recortes de sprites múltiples.');
+ frames.sort((a,b)=>a.name.localeCompare(b.name,'es',{numeric:true}));
+ await load({version:1,name:png.name.slice(0,-4),sheetW:img.width,sheetH:img.height,fps:10,direction:$('dir').value,loop:true,frames});
+}
+async function unpack(data){
+ if(data.version!==2)return data;
+ if(!Array.isArray(data.frames)||data.frames.length>240)throw Error('Atlas inválido.');
+ const img=await decode(data.atlas);
+ const frames=data.frames.map(f=>{
+  const {x,y,w,h,left,top,sourceW,sourceH}=f.rect;
+  if(![x,y,w,h,left,top,sourceW,sourceH].every(v=>Number.isInteger(v)&&v>=0&&v<=8192)||
+     !w||!h||x+w>img.width||y+h>img.height||left+w>sourceW||top+h>sourceH)throw Error('Recorte inválido.');
+  const c=surface(sourceW,sourceH);
+  c.getContext('2d').drawImage(img,x,y,w,h,left,top,w,h);
+  return {name:f.name,events:f.events,points:f.points,png:c.toDataURL()};
+ });
+ return {version:1,name:data.name,fps:data.fps,loop:data.loop,direction:data.direction,frames};
+}
+function crop(img,i){
+ const sourceW=img.width,sourceH=img.height;
+ let left=0,top=0,right=sourceW,bottom=sourceH;
+ if($('trim').checked){
+  const c=surface(sourceW,sourceH),g=c.getContext('2d');
+  g.drawImage(img,0,0);
+  const rgba=g.getImageData(0,0,sourceW,sourceH).data;
+  const base=clip.frames[i].points.find(p=>p.id==='feet')||{x:.5,y:.5};
+  left=Math.min(sourceW-1,Math.floor(base.x*sourceW));
+  top=Math.min(sourceH-1,Math.floor((1-base.y)*sourceH));
+  right=left+1;bottom=top+1;
+  for(let y=0,k=3;y<sourceH;y++)for(let x=0;x<sourceW;x++,k+=4){
+   if(!rgba[k])continue;
+   if(x<left)left=x;if(x>=right)right=x+1;
+   if(y<top)top=y;if(y>=bottom)bottom=y+1;
+  }
+  c.width=0;
+ }
+ return {sourceW,sourceH,left,top,w:right-left,h:bottom-top,i};
+}
+const align=n=>Math.ceil(n/4)*4;
+// Try several bin widths and different orderings. Split all intersecting free rectangles.
+function pack(rects,pad,limit){
+ const items=rects.map(r=>({i:r.i,w:align(r.w+2*pad),h:align(r.h+2*pad)}));
+ const min=Math.max(...items.map(a=>a.w)),area=items.reduce((s,a)=>s+a.w*a.h,0);
+ let best=null;
+ if(area>limit*limit||min>limit||items.some(a=>a.h>limit))return null;
+ const widths=new Set([limit,min,align(Math.sqrt(area)),...items.slice(0,10).map(a=>a.w*2)]);
+ const samples=items.length<=24?96:items.length<=80?24:8;
+ for(let j=1;j<samples;j++)widths.add(align(min+(limit-min)*j/samples));
+ const orders=[r=>r.w*r.h,r=>r.h,r=>r.w];
+ if(items.length<=24){
+  orders.push(r=>-r.i,r=>-r.h);
+  for(const order of orders){
+   let sum=0;
+   for(const item of [...items].sort((a,b)=>order(b)-order(a)))widths.add(sum+=item.w);
+  }
+ }
+ for(const score of orders){
+  items.sort((a,b)=>score(b)-score(a));
+  for(const width of widths){
+   if(width>limit||width*limit<area)continue;
+   let free=[{x:0,y:0,r:width,b:limit}],w=0,h=0;
+   const result=[];
+   for(const item of items){
+    let choice=null,cost=Infinity;
+    for(const f of free){
+     const dx=f.r-f.x-item.w,dy=f.b-f.y-item.h;
+     if(dx<0||dy<0)continue;
+     const value=Math.min(dx,dy)*10000+Math.max(dx,dy);
+     if(value<cost){choice=f;cost=value}
+    }
+    if(!choice)break;
+    const {x,y}=choice,r=x+item.w,b=y+item.h;
+    result[item.i]={...rects[item.i],x:x+pad,y:y+pad};
+    w=Math.max(w,r);h=Math.max(h,b);
+    const next=[];
+    for(const f of free){
+     if(f.x>=r||f.r<=x||f.y>=b||f.b<=y){next.push(f);continue}
+     if(f.x<x)next.push({...f,r:x});
+     if(f.r>r)next.push({...f,x:r});
+     if(f.y<y)next.push({...f,b:y});
+     if(f.b>b)next.push({...f,y:b});
+    }
+    free=next.filter((a,k)=>!next.some((q,j)=>j!==k&&q.x<=a.x&&q.y<=a.y&&q.r>=a.r&&q.b>=a.b&&
+      (j<k||q.x<a.x||q.y<a.y||q.r>a.r||q.b>a.b)));
+   }
+   if(result.filter(Boolean).length===items.length&&(!best||w*h<best.w*best.h))best={w,h,result};
+  }
+ }
+ return best;
+}
+function blit(g,img,{left,top,x,y,w,h}){
+ g.drawImage(img,left,top,w,h,x,y,w,h);
+ if(!$('bleed').checked)return;
+ for(const dx of [-1,0,1])for(const dy of [-1,0,1]){
+  if(!dx&&!dy)continue;
+  const a=dx?1:w,b=dy?1:h;
+  g.drawImage(img,left+(dx>0?w-1:0),top+(dy>0?h-1:0),a,b,
+   x+(dx>0?w:dx),y+(dy>0?h:dy),a,b);
+ }
+}
+let packed=null;
+const mb=n=>(n/1048576).toFixed(2)+' MiB';
+function renderAtlas(){
+ packed=null;
+ const sheet=$('sheet');
+ sheet.classList.remove('full');sheet.width=1;sheet.height=1;
+ $('atlasSave').disabled=$('sheetSave').disabled=true;
+ try{
+  const rects=images.map(crop);
+  const layout=pack(rects,+$('pad').value,+$('limit').value);
+  if(!layout)throw Error('No entra en una hoja. Aumentá el lado máximo o dividí la secuencia. No se redujo la resolución.');
+  const {w,h,result}=layout;
+  sheet.width=w;sheet.height=h;
+  const g=sheet.getContext('2d',{willReadFrequently:true});
+  result.forEach((r,i)=>blit(g,images[i],r));
+  const atlas=sheet.toDataURL();
+  if(atlas==='data:,')throw Error('El navegador no pudo generar la textura.');
+  const pixels=w*h,source=images.reduce((sum,img)=>sum+img.width*img.height,0);
+  const prior=clip.sheetW*clip.sheetH;
+  const delta=((pixels/(prior||source)-1)*100).toFixed(1);
+  const format=$('format').value;
+  packed={...clip,version:2,name:clip.name.trim()||'animacion',format,atlas,
+   frames:clip.frames.map(({name,events,points},i)=>({name,events,points,rect:result[i]}))};
+  $('stats').textContent=[w+' × '+h+' px · '+result.length+' cuadros',
+   (delta>0?'+':'')+delta+' % de área vs. '+(prior?'hoja original':'PNG separados'),
+   'PNG en disco · '+mb(atob(atlas.split(',')[1]).length),
+   'GPU RGBA32 · '+mb(pixels*4),'GPU BC3 · '+mb(pixels)].join('\n');
+  $('atlasSave').disabled=$('sheetSave').disabled=false;
+ }catch(e){$('stats').textContent=e.message}
+}
+$('atlasOpen').onclick=async()=>{await ready;if(busy)return;pause();$('atlas').showModal();renderAtlas()};
+$('back').onclick=()=>$('atlas').close();
+$('sheet').onclick=()=>$('sheet').classList.toggle('full');
+for(const id of ['trim','limit','pad','bleed','format'])$(id).onchange=renderAtlas;
+function downloadAtlas(png){
+ if(!packed)return;
+ const blob=png?null:new Blob([JSON.stringify(packed)],{type:'application/octet-stream'});
+ if(blob&&blob.size>100*1024*1024){$('stats').textContent='El archivo supera 100 MB. Dividí la secuencia.';return}
+ const a=document.createElement('a');
+ a.href=png?packed.atlas:URL.createObjectURL(blob);
+ a.download=packed.name.replace(/[^a-zA-Z0-9_-]/g,'_')+'_'+packed.direction+'_atlas.'+(png?'png':'capclip');
+ a.click();if(blob)setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+}
+$('atlasSave').onclick=()=>downloadAtlas(false);
+$('sheetSave').onclick=()=>downloadAtlas(true);

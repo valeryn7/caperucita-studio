@@ -5,8 +5,8 @@
 <title>Caperucita Studio · Animación</title>
 <link rel="stylesheet" href="studio.css">
 <header><div class="brand"><svg width="38" height="40" viewBox="0 0 38 40" aria-hidden="true"><path fill="#ba363a" d="M19 1Q7 7 5 21L0 36Q16 31 37 39L32 21Q31 8 19 1"/><path fill="#fff0ce" d="M20 10Q4 27 19 28Q34 28 20 10"/><path d="M15 19v4m8-4v4" stroke="#302321" stroke-width="2.5"/></svg>Caperucita <i>Studio</i></div>
-<span class="local">● &nbsp;Edición local</span><button id="open">Abrir archivo</button><button id="save" class="red">Exportar para Unity ↓</button></header>
-<input id="file" type="file" accept=".capclip,.json" multiple hidden><input id="png" type="file" accept="image/png" multiple hidden>
+<span class="local">● &nbsp;Edición local</span><button id="open">Abrir archivo</button><button id="save">Guardar original</button><button id="atlasOpen" class="red">Atlas para Unity →</button></header>
+<input id="file" type="file" accept=".capclip,.json" multiple hidden><input id="png" type="file" accept="image/png,.meta" multiple hidden>
 <main>
 <aside>
 <h2>Secuencia</h2>
@@ -14,7 +14,7 @@
 <label>Animación<input id="name" maxlength="64"></label>
 <label>Dirección<select id="dir"><option value="right">Derecha</option><option value="left">Izquierda</option><option value="up">Arriba</option><option value="down">Abajo</option><option value="upRight">Arriba derecha</option><option value="upLeft">Arriba izquierda</option><option value="downRight">Abajo derecha</option><option value="downLeft">Abajo izquierda</option></select></label>
 <div class="pair"><label>FPS<input type="number" id="fps" min="1" max="60"></label><label><input type="checkbox" id="loop"> Bucle</label></div>
-<button class="drop" id="import">＋ Cargar PNG<br><small>o soltar imágenes aquí</small></button>
+<button class="drop" id="import">＋ Cargar PNG<br><small>o una hoja PNG + .meta</small></button>
 <label><input type="checkbox" id="append"> Agregar al final</label>
 <hr><h2>Vista</h2>
 <label><input type="checkbox" id="onion"> Cuadro anterior</label>
@@ -40,5 +40,21 @@
 </aside>
 </main>
 <footer><span id="status" role="status"></span><span>Espacio · reproducir &nbsp; ← → · cuadros</span></footer>
+<dialog id="atlas">
+<div class="toolbar"><h2>Atlas para Unity</h2><button id="back">Volver al editor ×</button></div>
+<div class="atlasBody">
+<div class="sheet"><canvas id="sheet"></canvas></div>
+<div class="options">
+<label>Lado máximo<select id="limit"><option>512</option><option>1024</option><option selected>2048</option><option>4096</option></select></label>
+<label><input type="checkbox" id="trim" checked> Recortar transparencia</label>
+<label>Margen por lado<select id="pad"><option value="1">1 px</option><option value="2" selected>2 px</option><option value="4">4 px</option><option value="8">8 px</option></select></label>
+<label><input type="checkbox" id="bleed" checked> Extender bordes 1 px</label>
+<label>Textura en Unity<select id="format"><option value="rgba">RGBA32 · sin pérdida</option><option value="bc3">BC3 / DXT5 · PC con pérdida</option></select></label>
+<div id="stats" role="status"></div>
+<p>Vista del PNG antes de la compresión de Unity. Memoria estimada sin mipmaps.</p>
+<button id="atlasSave" class="red">Exportar atlas .capclip ↓</button>
+<button id="sheetSave">Descargar solo el PNG ↓</button>
+<p>El .capclip incluye la textura, los recortes, las marcas y los eventos.</p>
+</div></div></dialog>
 <script src="studio.js"></script>
 </html>
