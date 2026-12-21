@@ -95,9 +95,11 @@
 <p>The .capclip includes the texture, frame rectangles, markers and events.</p>
 </div></div></dialog>
 <dialog id="practice" aria-labelledby="practiceTitle">
-<div class="pgHead"><h2 id="practiceTitle">Playground</h2><span id="pgName"></span><button id="pgReset">Reset</button><button id="pgClose">Back to editor ×</button></div>
+<div class="pgHead"><h2 id="practiceTitle">Playground</h2><span id="pgName"></span><select id="pgMap" aria-label="Practice map"><option value="forest">Grandma’s forest</option><option value="range">Practice range</option></select>
+<button id="pgLoad" title="Load a local .capmap file">Load map art</button><input type="file" id="pgFile" accept=".capmap" hidden>
+<button id="pgReset">Reset</button><button id="pgClose">Back to editor ×</button></div>
 <div class="pgBody"><div class="pgMain">
-<canvas id="arena" width="960" height="540" tabindex="0" aria-label="Practice clearing. Move with WASD. Aim with the pointer. Press Space to attack. Drag the target to reposition it."></canvas>
+<canvas id="arena" width="960" height="540" tabindex="0" aria-label="Playground. Move with WASD. Aim with the pointer. Press Space to attack. Drag the target to reposition it."></canvas>
 <div class="pgRow"><button id="pgAttack" class="red">Attack</button><button id="pgPause">Pause</button><button id="pgStep" title="Advance one animation frame">Step ›</button><button id="pgEdit">Edit frame ↗</button></div>
 <div id="pgFrame"></div><div id="pgEvent" role="status"></div>
 </div>
