@@ -5,8 +5,10 @@
 <title>Caperucita Studio · Character Editor</title>
 <link rel="stylesheet" href="studio.css">
 <header><div class="brand"><svg width="38" height="40" viewBox="0 0 38 40" aria-hidden="true"><path fill="#ba363a" d="M19 1Q7 7 5 21L0 36Q16 31 37 39L32 21Q31 8 19 1"/><path fill="#fff0ce" d="M20 10Q4 27 19 28Q34 28 20 10"/><path d="M15 19v4m8-4v4" stroke="#302321" stroke-width="2.5"/></svg>Caperucita <i>Studio</i></div>
-<button id="newCharacter">New character</button><button id="open">Open file</button><button id="save">Save clip</button><button id="atlasOpen" >Clip atlas</button><button id="exportProject" class="red">Export character →</button></header>
-<input id="addFiles" type="file" multiple hidden><input id="file" type="file" accept=".capstudio,.capclip,.json" multiple hidden><input id="png" type="file" accept="image/png,.meta" multiple hidden>
+<button id="newCharacter">New character</button><button id="open" title="Open a Studio character, Unity export, PNGs or map art">Open file</button><button id="folderOpen" title="Select one Unity character folder with PNGs and .png.meta files">Open folder</button><button id="save">Save clip</button><button id="atlasOpen" >Clip atlas</button><button id="exportProject" class="red">Export character →</button></header>
+<input id="folderFiles" type="file" webkitdirectory multiple hidden>
+<div id="importNotice" role="alert" hidden></div>
+<input id="addFiles" type="file" multiple hidden><input id="file" type="file" accept=".capstudio,.capcharacter,.capmap,.capclip,.json,image/png,.meta" multiple hidden><input id="png" type="file" accept="image/png,.meta" multiple hidden>
 <nav>
 <input id="character" maxlength="56" aria-label="Character name" placeholder="Character name" value="My character">
 <select id="profile" aria-label="Character type"></select>
@@ -55,7 +57,7 @@
 <div class="toolbar"><h2>New character</h2><button id="cancelNew">Cancel</button></div>
 <div class="libraryBody"><label>Character name<input id="newName" maxlength="56" placeholder="e.g. Forest Wolf"></label>
 <label>Character type<select id="newProfile"></select></label>
-<p>Start with one PNG sequence, a sprite sheet and its .png.meta, or one or more .capclip files. Add other actions with Add clips.</p>
+<p>Start with one PNG sequence, one or more Unity sheets with their .png.meta files, or one or more .capclip files. Add other actions with Add clips.</p>
 <button class="red" id="firstClip">Import first animation…</button>
 <input id="starter" type="file" multiple accept="image/png,.meta,.capclip" hidden>
 </div></dialog>
@@ -96,6 +98,7 @@
 </div></div></dialog>
 <dialog id="practice" aria-labelledby="practiceTitle">
 <div class="pgHead"><h2 id="practiceTitle">Playground</h2><span id="pgName"></span><select id="pgMap" aria-label="Practice map"><option value="forest">Grandma’s forest</option><option value="range">Practice range</option></select>
+<button id="pgCharacter">Load character</button>
 <button id="pgLoad" title="Load a local .capmap file">Load map art</button><input type="file" id="pgFile" accept=".capmap" hidden>
 <button id="pgReset">Reset</button><button id="pgClose">Back to editor ×</button></div>
 <div class="pgBody"><div class="pgMain">

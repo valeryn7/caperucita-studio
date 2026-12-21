@@ -249,6 +249,17 @@ $('saveProject').onclick=()=>{
 };
 async function openProject(file){
  const data=JSON.parse(await file.text());
+ if(data.pages){
+  if(!Array.isArray(data.pages)||!Array.isArray(data.clips)||!data.pages.length)throw Error('Missing atlas pages.');
+  const pages=[];
+  for(const png of data.pages)pages.push(await decode(png));
+  const clips=[];
+  for(const c of data.clips){
+   if(c.version!==2)throw Error('Invalid character clip.');
+   clips.push(await unpack(c,pages));
+  }
+  data.clips=clips;data.active=0;data.settings={format:data.format};
+ }
  if(data.version!==1||!Array.isArray(data.clips)||!data.clips.length||!Object.hasOwn(profiles,data.profile)||
     typeof data.name!=='string'||!Number.isInteger(data.active)||!data.clips[data.active])throw Error('Invalid project.');
  data.clips.forEach(validate);
@@ -256,18 +267,49 @@ async function openProject(file){
  $('character').value=data.name;$('profile').value=data.profile;
  restoreSettings(data.settings);setProject(data.clips,data.active);
  dirty=false;demoActive=false;
+ statusText(data.name+' · '+bank.length+' animations loaded.'+(data.pages?' Save project to keep an editable copy.':''));
+}
+function importError(err){
+ const text='Could not open file. '+err.message;
+ statusText(text);
+ $('importNotice').hidden=$('practice').open;
+ $('importNotice').textContent=text;
+ if($('practice').open)$('pgEvent').textContent=text;
+}
+async function openFolder(list){
+ if(!list.length)return;
+ const projects=Array.from(list).filter(f=>/\.(capstudio|capcharacter)$/i.test(f.name));
+ if(projects.length){
+  const sources=projects.filter(f=>/\.capstudio$/i.test(f.name));
+  if(sources.length===1&&projects.every(f=>f.name.split('.')[0]===sources[0].name.split('.')[0]))projects.splice(0,projects.length,sources[0]);
+  if(projects.length!==1)return importError(Error('Multiple characters found. Use Open file and select one character, optionally with its .capmap.'));
+  return openSelection([...projects,...Array.from(list).filter(f=>/\.capmap$/i.test(f.name))]);
+ }
+ const images=Array.from(list).filter(f=>/\.png(?:\.meta)?$/i.test(f.name)&&!f.name.startsWith('.'));
+ const dirs=new Set(images.map(f=>f.webkitRelativePath.split('/').slice(0,-1).join('/')));
+ if(dirs.size!==1)return importError(Error('Select a single character folder containing PNGs, such as Caperucita or Monster Dark Blue.'));
+ const name=Array.from(dirs)[0].split('/').pop();
+ const profile=/monster|enemy/i.test(name)?'Enemy':/cat|companion/i.test(name)?'Companion':/piglet|npc/i.test(name)?'NPC':'Player';
+ await importFiles(images,false,'',{name,profile});
 }
 async function importFiles(list,add=false,action='',newProject=null){
  if(busy||!list.length)return;
- busy=true;pause();
+ busy=true;pause();$('importNotice').hidden=true;
  try{
-  const files=Array.from(list).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+  let files=Array.from(list).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
   await ready;
   if(files.reduce((sum,f)=>sum+f.size,0)>100*1024*1024)throw Error('Import up to 100 MB at a time.');
-  if(files.length===1&&/\.capstudio$/i.test(files[0].name)){
-   if(confirmReplace())await openProject(files[0]);return;
+  if(files.some(f=>/\.prefab$/i.test(f.name)))throw Error('A prefab references separate artwork. Choose the matching .capcharacter or the original PNG folder.');
+  files=files.filter(f=>!(/\.(capcharacter|capstudio|capclip|capmap)\.meta$/i.test(f.name)&&files.some(a=>a.name+'.meta'===f.name)));
+  const projects=files.filter(f=>/\.(capstudio|capcharacter)$/i.test(f.name));
+  if(projects.length){
+   if(files.length!==1)throw Error('Choose one character at a time. You can include one .capmap alongside it.');
+   if(!confirmReplace())return false;
+   await openProject(projects[0]);return true;
   }
+  if(files.some(f=>!(/\.(png|png\.meta|capclip|json)$/i.test(f.name))))throw Error('Choose a .capstudio, .capcharacter, .capclip or PNG with its Unity .png.meta.');
   const source=files.every(f=>/\.(capclip|json)$/i.test(f.name));
+  if(!source&&files.some(f=>/\.(capclip|json)$/i.test(f.name)))throw Error('Open clips separately from PNG images.');
   const append=!newProject&&!source&&!add&&$('append').checked&&!files.some(f=>/\.meta$/i.test(f.name));
   if(!newProject&&!source&&!append&&bank.length>1)add=true;
   if(!append&&!add&&(!demoActive||newProject)&&!confirmReplace())return;
@@ -275,7 +317,20 @@ async function importFiles(list,add=false,action='',newProject=null){
   if(source){
    incoming=await Promise.all(files.map(async file=>unpack(JSON.parse(await file.text()))));
   }else if(files.some(f=>/\.meta$/i.test(f.name))){
-   incoming=[await openSheet(files)];
+   const pngs=files.filter(f=>/\.png$/i.test(f.name));
+   if(!pngs.length||files.length!==pngs.length*2)throw Error('Select every PNG with its matching .png.meta or use Open folder.');
+   incoming=[];
+   for(const png of pngs){
+    const meta=files.find(f=>f.name===png.name+'.meta');
+    if(!meta)throw Error('Missing '+png.name+'.meta');
+    const sheet=await openSheet([png,meta]);
+    if(sheet)incoming.push(sheet);
+   }
+   if(!incoming.length){
+    const frames=[];
+    for(const png of pngs)frames.push(emptyFrame(png.name,await read(png)));
+    incoming.push({version:1,fromImages:true,name:pngs[0].name.slice(0,-4),fps:10,direction:'none',loop:true,frames});
+   }else if(incoming.length!==pngs.length)throw Error('Select sliced sheets separately from individual PNG frames.');
   }else{
    const data=append?{...clip,frames:[...clip.frames]}:{version:1,fromImages:true,name:files[0].name.replace(/\.png$/i,''),fps:10,direction:$('dir').value,loop:true,frames:[]};
    for(const file of files)data.frames.push(emptyFrame(file.name,await read(file)));
@@ -296,7 +351,9 @@ async function importFiles(list,add=false,action='',newProject=null){
    $('newName').value='';
   }
   if(newProject||add||append||!source||bank.length>1)projectChanged();else dirty=false;
- }catch(err){statusText('Could not open file. '+err.message)}
+  statusText(bank.length+' animations · '+bank.reduce((n,c)=>n+c.frames.length,0)+' frames loaded.');
+  return true;
+ }catch(err){importError(err);return false}
  finally{busy=false}
 }
 function save(){
@@ -440,14 +497,19 @@ $('zoomIn').onclick=()=>{scale=Math.min(4,scale*1.25);draw()};
 $('zoomOut').onclick=()=>{scale=Math.max(.25,scale/1.25);draw()};
 for(const id of ['visible','onion','mirror'])$(id).onchange=draw;
 $('import').onclick=()=>$('png').click();$('open').onclick=()=>$('file').click();
+$('folderOpen').onclick=()=>$('folderFiles').click();
+$('folderFiles').onchange=e=>{openFolder(e.target.files);e.target.value=''};
 for(const id of ['png','file','addFiles'])$(id).onchange=e=>{
  const add=id==='addFiles';
- importFiles(e.target.files,add,add?suggestion:'');
+ if(id==='file')openSelection(e.target.files);else importFiles(e.target.files,add,add?suggestion:'');
  suggestion='';e.target.value='';
 };
 $('save').onclick=save;
 window.ondragover=e=>e.preventDefault();
-window.ondrop=e=>{e.preventDefault();if(!document.querySelector('dialog[open]'))importFiles(e.dataTransfer.files,bank.length>1&&!$('append').checked)};
+window.ondrop=e=>{
+ e.preventDefault();
+ if(!document.querySelector('dialog[open]')||$('practice').open)openSelection(e.dataTransfer.files);
+};
 window.onkeydown=e=>{
  if(document.querySelector('dialog[open]')||!clip||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
  const id={Space:'play',ArrowLeft:'prev',ArrowRight:'next'}[e.code];
@@ -507,8 +569,10 @@ async function openSheet(files){
  const png=files.find(f=>/\.png$/i.test(f.name));
  const meta=files.find(f=>f.name===png?.name+'.meta');
  if(!meta||files.length!==2)throw Error('Select a PNG and its matching Unity .png.meta file together.');
+ const metadata=await meta.text();
+ if(/spriteMode: [01]\b/.test(metadata))return null;
  const img=await decode(await read(png));
- const text=(await meta.text()).split('spriteSheet:')[1]||'';
+ const text=metadata.split('spriteSheet:')[1]||'';
  const re=/name: ([^\r\n]+)\s+rect:\s+(?:serializedVersion: \d+\s+)?x: (\d+)\s+y: (\d+)\s+width: (\d+)\s+height: (\d+)/g;
  const frames=[];
  for(const [,name,sx,sy,sw,sh] of text.matchAll(re)){
@@ -522,17 +586,20 @@ async function openSheet(files){
  frames.sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
  return {version:1,fromImages:true,name:png.name.slice(0,-4),sheetW:img.width,sheetH:img.height,fps:10,direction:$('dir').value,loop:true,frames};
 }
-async function unpack(data){
+async function unpack(data,pages){
  if(data.version!==2)return data;
  if(!Array.isArray(data.frames)||data.frames.length>240)throw Error('Invalid atlas.');
- const img=await decode(data.atlas);
+ const atlas=pages?null:await decode(data.atlas);
  const frames=data.frames.map(f=>{
+  const img=pages?pages[f.rect?.page]:atlas;
+  if(!img||!f.rect||(pages&&!Number.isInteger(f.rect.page)))throw Error('Invalid atlas page.');
   const {x,y,w,h,left,top,sourceW,sourceH}=f.rect;
   if(![x,y,w,h,left,top,sourceW,sourceH].every(v=>Number.isInteger(v)&&v>=0&&v<=8192)||
      !w||!h||x+w>img.width||y+h>img.height||left+w>sourceW||top+h>sourceH)throw Error('Invalid frame rectangle.');
   const c=surface(sourceW,sourceH);
   c.getContext('2d').drawImage(img,x,y,w,h,left,top,w,h);
-  return {name:f.name,events:f.events,points:f.points,png:c.toDataURL()};
+  const png=c.toDataURL();c.width=0;
+  return {name:f.name,events:f.events,points:f.points,png};
  });
  return {version:1,name:data.name,custom:data.custom,ability:data.ability,fps:data.fps,loop:data.loop,direction:data.direction,frames};
 }
@@ -832,7 +899,7 @@ async function buildCharacter(){
     await new Promise(resolve=>setTimeout(resolve,0));
    }
   }
-  output.clips.push({version:2,name:c.name,direction:c.direction,unityName:key,ability:c.ability||'',fps:c.fps,loop:c.loop,frames});
+  output.clips.push({version:2,name:c.name,custom:c.custom,direction:c.direction,unityName:key,ability:c.ability||'',fps:c.fps,loop:c.loop,frames});
  }
  const pages=planPages(pool.unique,+$('pad').value,+$('limit').value);
  for(const {placed,w,h} of pages){
@@ -1213,7 +1280,7 @@ $('build').onclick=()=>prepareCharacter(true);
    g.globalAlpha=1;
   }
  }
- async function loadMap(file){
+ async function readMap(file){
   if(file.size>24*1024*1024)throw Error('Map art must fit in 24 MB.');
   const data=JSON.parse(await file.text());
   if(data.version!==1||!Array.isArray(data.sheets)||data.sheets.length>12)throw Error('Invalid map art.');
@@ -1228,16 +1295,39 @@ $('build').onclick=()=>prepareCharacter(true);
    sprite.getContext('2d').drawImage(img,x,img.height-y-h,w,h,0,0,w,h);
    next[key]=sprite;
   }
+  return next;
+ }
+ function applyMap(next){
   skin=next;ground=null;
   $('pgMap').value='forest';
   $('pgMap').options[0].textContent='Grandma’s forest · Local art';
-  reset();info('Local art loaded. Walk east to reach the giant tree.');
+  if(dialog.open){reset();info('Local art loaded. Walk east to reach the giant tree.')}
  }
+ $('pgCharacter').onclick=()=>$('file').click();
+ window.openSelection=async list=>{
+  const files=Array.from(list);
+  if(!files.length||busy)return;
+  const maps=files.filter(f=>/\.capmap$/i.test(f.name));
+  const characters=files.filter(f=>!maps.includes(f));
+  const playingHere=dialog.open;
+  $('importNotice').hidden=true;
+  if(playingHere)freeze(true);
+  try{
+   if(maps.length>1)throw Error('Choose one .capmap file.');
+   const next=maps.length?await readMap(maps[0]):null;
+   if(characters.length){
+    if(!await importFiles(characters,false,'',playingHere&&!characters.some(f=>/\.(capstudio|capcharacter)$/i.test(f.name))?
+     {name:characters[0].name.replace(/\.[^.]+$/,''),profile:$('profile').value}:null))return;
+   }
+   if(next)applyMap(next);
+   if(playingHere||next)await startPractice();
+  }catch(err){importError(err)}
+ };
  $('pgLoad').onclick=()=>$('pgFile').click();
  $('pgFile').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
   e.target.value='';$('pgLoad').disabled=true;
-  try{await loadMap(file)}catch(err){info(err.message)}
+  try{applyMap(await readMap(file))}catch(err){info(err.message)}
   finally{$('pgLoad').disabled=false;arena.focus()}
  };
  $('pgMap').onchange=()=>{reset();arena.focus()};
@@ -1324,8 +1414,10 @@ $('build').onclick=()=>prepareCharacter(true);
   $('pgEffect').value=['Attack','Charge','Bite','Slash'].includes(choice().name)?'swing':'shot';
  }
  $('pgClip').onchange=pick;
- $('tryGame').onclick=async()=>{
-  await ready;if(busy||dialog.open)return;
+ $('tryGame').onclick=startPractice;
+ async function startPractice(){
+  await ready;if(busy)return;
+  cancelAnimationFrame(request);
   busy=true;pause();$('tryGame').textContent='Loading…';
   try{
    art=new Map([[clip,images]]);
@@ -1349,7 +1441,7 @@ $('build').onclick=()=>prepareCharacter(true);
    const reference=bank.find(c=>c.name==='Idle'&&c.direction==='down')||bank.find(c=>c.name==='Idle')||bank[0];
    zoom=136/Math.max(...art.get(reference).map(img=>img.height));
    $('pgName').textContent=$('character').value+' · '+$('profile').value;
-   reset();dialog.showModal();arena.focus();tick(performance.now());
+   reset();if(!dialog.open)dialog.showModal();arena.focus();tick(performance.now());
   }catch(e){info(e.message);statusText(e.message);dialog.close();art=null}
   finally{busy=false;$('tryGame').textContent='▶ Playground'}
  };
